@@ -52,7 +52,7 @@ import {
 import {
   ChatMessage,
   ChatPanel,
-  CodeBlock,
+  ComponentCode,
   CodeEmptyState,
   ComponentsBento,
   VersionsPanel,
@@ -701,7 +701,7 @@ function RefineContent() {
               <TabsContent value="code" className="flex min-h-0 flex-col gap-3">
                 {selectedComponent ? (
                   <>
-                    <CodeBlock component={selectedComponent} />
+                    <ComponentCode component={selectedComponent} />
                     <p className="text-sm leading-5 text-muted-foreground">
                       Pick another component to see its code.
                     </p>

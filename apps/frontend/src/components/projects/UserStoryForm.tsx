@@ -16,20 +16,13 @@ import {
 } from "@/components/ui/form-field";
 import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
 import { serverFieldErrors } from "@/lib/server-field-errors";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { PersonaCombobox } from "@/components/projects/PersonaCombobox";
+import { ScreenTagsInput, withScreens } from "@/components/projects/ScreenTagsInput";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   Tick01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
-  Add01Icon,
-  Cancel01Icon,
 } from "@hugeicons/core-free-icons";
 import {
   createUserStory,
@@ -55,6 +48,7 @@ const FIELD_ORDER = [
   "problem-statement",
   "success-metric",
   "story-persona",
+  "story-screens",
   "devices",
 ] as const;
 
@@ -90,10 +84,14 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
 
   // Personas & Devices & Screen Scope
   const [personas, setPersonas] = React.useState<PersonaItem[]>([]);
+  const [personaLoad, setPersonaLoad] = React.useState<"loading" | "ready" | "failed">(
+    "loading"
+  );
   const [selectedPersonaIds, setSelectedPersonaIds] = React.useState<string[]>([]);
   const [devices, setDevices] = React.useState<string[]>(["DESKTOP", "MOBILE"]);
   const [screensList, setScreensList] = React.useState<string[]>([]);
-  const [newScreenInput, setNewScreenInput] = React.useState("");
+  /** A screen name typed but not yet added; saving counts it. */
+  const [screenDraft, setScreenDraft] = React.useState("");
 
   // Intent preview
   const [intent, setIntent] = React.useState<DesignIntentDetail | null>(null);
@@ -109,12 +107,15 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
         const [personaList, intentDetail, existingStory] = await Promise.all([
           // Designer-written personas, plus AI-drafted ones only if this
           // story already targets them (so editing never drops them).
-          listPersonas(projectId).catch(() => []),
+          listPersonas(projectId).catch(() => null),
           getDesignIntent(projectId).catch(() => null),
           existingStoryId ? getUserStoryById(projectId, existingStoryId).catch(() => null) : Promise.resolve(null),
         ]);
         const targeted = new Set(existingStory?.personaIds ?? []);
-        setPersonas(personaList.filter((p) => p.origin !== "AI" || targeted.has(p.id)));
+        setPersonas(
+          (personaList ?? []).filter((p) => p.origin !== "AI" || targeted.has(p.id))
+        );
+        setPersonaLoad(personaList ? "ready" : "failed");
         setIntent(intentDetail);
         if (existingStory?.personaIds?.length) {
           setSelectedPersonaIds(existingStory.personaIds);
@@ -189,26 +190,6 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
     );
   };
 
-  const togglePersona = (id: string) => {
-    clearFieldError("story-persona");
-    setSelectedPersonaIds((prev) =>
-      prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
-    );
-  };
-
-  const handleAddScreen = (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = newScreenInput.trim();
-    if (val && !screensList.includes(val)) {
-      setScreensList((prev) => [...prev, val]);
-      setNewScreenInput("");
-    }
-  };
-
-  const handleRemoveScreen = (screen: string) => {
-    setScreensList((prev) => prev.filter((s) => s !== screen));
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const invalid: FieldErrors<StoryField> = {};
@@ -218,6 +199,24 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
     if (!problemStatement.trim()) {
       invalid["problem-statement"] = "Describe the problem.";
     }
+    // Only personas that still exist count (and are saved).
+    const personaIds = selectedPersonaIds.filter((id) =>
+      personas.some((p) => p.id === id)
+    );
+    if (personaIds.length === 0) {
+      invalid["story-persona"] =
+        personaLoad === "loading"
+          ? "Personas are still loading. Try again in a moment."
+          : personaLoad === "failed"
+            ? "Couldn't load personas. Reload the page and try again."
+            : personas.length === 0
+              ? "Add a persona in design intent, then select it here."
+              : "Select at least one persona.";
+    }
+    const screens = withScreens(screensList, screenDraft);
+    setScreensList(screens);
+    setScreenDraft("");
+    if (screens.length === 0) invalid["story-screens"] = "Add at least one screen.";
     if (devices.length === 0) invalid.devices = "Select at least one device.";
 
     setErrors(invalid);
@@ -236,7 +235,7 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
         `Goal: ${want.trim()}`,
         `Benefit: ${benefit.trim()}`,
         devices.length > 0 ? `Devices: ${devices.join(", ")}` : "",
-        screensList.length > 0 ? `Screens: ${screensList.join(", ")}` : "",
+        `Screens: ${screens.join(", ")}`,
       ].filter(Boolean).join("\n");
 
       const storyPayload = {
@@ -245,7 +244,7 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
         problemStatement: problemStatement.trim(),
         acceptanceCriteria: successMetric.trim() || undefined,
         // Stored as real links, not in the description (which the LLM reads).
-        personaIds: selectedPersonaIds,
+        personaIds,
       };
 
       const storyId = existingStoryId
@@ -436,7 +435,7 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="story-persona" className="text-sm font-medium text-foreground">
-                    Persona
+                    Persona <span className="text-destructive">*</span>
                   </Label>
                   {selectedPersonaIds.length > 0 && (
                     <button
@@ -452,8 +451,15 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                   )}
                 </div>
 
-                {personas.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
+                {personaLoad === "ready" && personas.length === 0 ? (
+                  <p
+                    id="story-persona"
+                    tabIndex={-1}
+                    aria-describedby={
+                      errors["story-persona"] ? "story-persona-error" : undefined
+                    }
+                    className="text-xs text-muted-foreground outline-none"
+                  >
                     No personas defined in design intent.{" "}
                     <Link
                       href={`/projects/${projectId}/intent`}
@@ -463,132 +469,53 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                     </Link>
                   </p>
                 ) : (
-                  <div className="space-y-2 pt-1">
-                    <Select
-                      value=""
-                      onValueChange={(val) => {
-                        if (val && !selectedPersonaIds.includes(val)) {
-                          setSelectedPersonaIds((prev) => [...prev, val]);
-                          clearFieldError("story-persona");
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        {...fieldControlProps("story-persona", errors["story-persona"])}
-                        className="w-full h-10 rounded-[10px] text-sm bg-background"
-                      >
-                        <SelectValue placeholder="Select personas..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {personas.map((p) => {
-                          const isAlreadySelected = selectedPersonaIds.includes(p.id);
-                          return (
-                            <SelectItem
-                              key={p.id}
-                              value={p.id}
-                              disabled={isAlreadySelected}
-                            >
-                              <span className="font-medium">{p.name}</span>
-                              {p.age ? ` (${p.age} y/o)` : ""}
-                              {p.shortDescription ? ` - ${p.shortDescription}` : ""}
-                              {isAlreadySelected ? " (selected)" : ""}
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectContent>
-                    </Select>
-
-                    {/* Selected Personas Badges */}
-                    {selectedPersonaIds.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {selectedPersonaIds.map((id) => {
-                          const p = personas.find((item) => item.id === id);
-                          if (!p) return null;
-                          return (
-                            <span
-                              key={p.id}
-                              className="rounded-[10px] bg-[#ecfccb] text-[#4d7c0f] border border-[#d9f99d] px-2.5 py-1 text-xs font-medium flex items-center gap-1.5 shadow-2xs"
-                            >
-                              <span>
-                                {p.name}
-                                {p.age ? `, ${p.age}` : ""}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => togglePersona(p.id)}
-                                className="text-[#4d7c0f] hover:text-destructive cursor-pointer"
-                                title="Remove persona"
-                              >
-                                <HugeIcon icon={Cancel01Icon} size={12} />
-                              </button>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  <PersonaCombobox
+                    id="story-persona"
+                    personas={personas}
+                    selectedIds={selectedPersonaIds}
+                    onChange={(ids) => {
+                      setSelectedPersonaIds(ids);
+                      clearFieldError("story-persona");
+                    }}
+                    error={errors["story-persona"]}
+                    disabled={personaLoad !== "ready"}
+                    placeholder={
+                      personaLoad === "loading"
+                        ? "Loading personas..."
+                        : personaLoad === "failed"
+                          ? "Couldn't load personas"
+                          : "Select personas..."
+                    }
+                  />
                 )}
                 <FieldError id="story-persona" error={errors["story-persona"]} />
               </div>
 
               {/* Screens in scope section matching Figma Node 815:14308 */}
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-foreground">
-                  Screens in scope
+                <Label htmlFor="story-screens" className="text-sm font-medium text-foreground">
+                  Screens in scope <span className="text-destructive">*</span>
                 </Label>
-                <div className="space-y-2 pt-1">
-                  {/* Screen input form directly visible */}
-                  <div className="flex items-center gap-2">
-                    <Input
-                      type="text"
-                      placeholder="e.g. Find a room, Booking confirmed"
-                      value={newScreenInput}
-                      onChange={(e) => setNewScreenInput(e.target.value)}
-                      className="h-9 text-sm rounded-[10px] flex-1"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddScreen(e);
-                        }
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={handleAddScreen}
-                      disabled={!newScreenInput.trim()}
-                      className="h-9 px-3 text-xs rounded-[10px] gap-1 cursor-pointer"
-                    >
-                      <HugeIcon icon={Add01Icon} size={14} />
-                      <span>Add screen</span>
-                    </Button>
-                  </div>
-
-                  {screensList.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {screensList.map((screen) => (
-                        <span
-                          key={screen}
-                          className="rounded-[10px] bg-muted px-2.5 py-1 text-xs font-medium text-foreground flex items-center gap-1.5"
-                        >
-                          <span>{screen}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveScreen(screen)}
-                            className="text-muted-foreground hover:text-foreground cursor-pointer"
-                            title="Remove screen"
-                          >
-                            <HugeIcon icon={Cancel01Icon} size={12} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      No screens added yet. Type a screen name above and press Add or Enter.
-                    </p>
-                  )}
-                </div>
+                <ScreenTagsInput
+                  id="story-screens"
+                  screens={screensList}
+                  onChange={(screens) => {
+                    setScreensList(screens);
+                    clearFieldError("story-screens");
+                  }}
+                  draft={screenDraft}
+                  onDraftChange={(draft) => {
+                    setScreenDraft(draft);
+                    if (draft) clearFieldError("story-screens");
+                  }}
+                  error={errors["story-screens"]}
+                  describedBy="story-screens-hint"
+                  placeholder="e.g. Find a room"
+                />
+                <p id="story-screens-hint" className="text-xs text-muted-foreground">
+                  Type a screen name and press Enter or comma.
+                </p>
+                <FieldError id="story-screens" error={errors["story-screens"]} />
               </div>
 
               {/* Devices in scope section matching Figma Node 815:14315 */}

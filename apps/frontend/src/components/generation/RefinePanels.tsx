@@ -3,6 +3,16 @@
 import * as React from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from "@/components/ui/code-block";
+import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { FieldError } from "@/components/ui/form-field";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
@@ -11,11 +21,9 @@ import {
   BracketsIcon,
   Cancel01Icon,
   CodeIcon,
-  Copy01Icon,
   CommentAdd01Icon,
   Loading02Icon,
   Loading03Icon,
-  Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
 import {
@@ -47,63 +55,43 @@ export function CodeEmptyState() {
   );
 }
 
-export function CodeBlock({ component }: { component: DesignComponent }) {
-  const [copied, setCopied] = React.useState(false);
+export function ComponentCode({ component }: { component: DesignComponent }) {
   // Kit designs show the component code a developer writes (shadcn/MUI JSX);
   // older designs show their HTML.
-  const { fileName, lines } = React.useMemo(() => {
+  const { fileName, code, language } = React.useMemo(() => {
     if (component.kit) {
       const doc = new DOMParser().parseFromString(`<body>${component.html}</body>`, "text/html");
       const el = doc.body.firstElementChild;
-      if (el) return kitComponentCode(el, component.kit, component.name, component.type);
+      if (el) {
+        const kit = kitComponentCode(el, component.kit, component.name, component.type);
+        return { fileName: kit.fileName, code: kit.lines.join("\n"), language: "tsx" };
+      }
     }
-    return { fileName: componentFileName(component.name, component.type), lines: formatHtml(component.html) };
+    return {
+      fileName: componentFileName(component.name, component.type),
+      code: formatHtml(component.html).join("\n"),
+      language: "html",
+    };
   }, [component]);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(lines.join("\n"));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard can be blocked; nothing to undo.
-    }
-  };
+  const lines = useHighlightedCode(code, language);
 
   return (
-    <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-[10px] bg-muted">
-      <div className="flex items-center gap-2 px-4 pt-4">
-        <div className="flex min-w-0 flex-1 items-center">
-          <span className="pr-1 text-muted-foreground">
-            <HugeIcon icon={CodeIcon} size={16} />
-          </span>
-          <p className="truncate text-sm font-medium text-foreground">{fileName}</p>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={copy}
-          aria-label={copied ? "Copied" : "Copy code"}
-          title={copied ? "Copied" : "Copy code"}
-          className="size-6 rounded-[10px]"
-        >
-          <HugeIcon icon={copied ? Tick02Icon : Copy01Icon} size={12} />
-        </Button>
-      </div>
-      <div className="min-h-0 overflow-auto px-4 pb-4 pt-2">
-        <ol className="flex flex-col font-mono text-xs font-medium leading-[18px]">
-          {lines.map((line, i) => (
-            <li key={i} className="flex gap-4 px-4">
-              <span className="w-6 shrink-0 select-none text-right text-muted-foreground">
-                {i + 1}
-              </span>
-              <code className="flex-1 whitespace-pre-wrap break-all text-foreground">{line}</code>
-            </li>
-          ))}
-        </ol>
-      </div>
-    </div>
+    <CodeBlock size="sm" className="min-h-0 data-[size=sm]:rounded-[10px]">
+      <CodeBlockHeader>
+        <CodeBlockTitle>
+          <HugeIcon icon={CodeIcon} size={14} />
+          {fileName}
+        </CodeBlockTitle>
+        <CodeBlockActions>
+          <CodeBlockCopyButton value={code} />
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent lineNumbers wrap>
+        {lines.map((line, i) => (
+          <CodeBlockLine key={i}>{line}</CodeBlockLine>
+        ))}
+      </CodeBlockContent>
+    </CodeBlock>
   );
 }
 
