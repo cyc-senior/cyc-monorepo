@@ -3,7 +3,6 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -13,7 +12,10 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { FormAlert, FormField, fieldControlProps } from "@/components/ui/form-field";
 import { updateProject, ProjectDetails } from "@/lib/project-client";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 
 interface EditProjectDialogProps {
   open: boolean;
@@ -23,6 +25,18 @@ interface EditProjectDialogProps {
   onSaved: (project: ProjectDetails) => void;
 }
 
+/** Fields (their control ids), in page order. */
+const FIELD_ORDER = ["project-title", "project-client", "project-description"] as const;
+
+type ProjectField = (typeof FIELD_ORDER)[number];
+
+/** API property → the field that shows its error. */
+const SERVER_FIELDS: Record<string, ProjectField> = {
+  name: "project-title",
+  clientOrProduct: "project-client",
+  description: "project-description",
+};
+
 /** Edits a project's title, target users or client, and description. */
 export function EditProjectDialog({ open, onOpenChange, project, onSaved }: EditProjectDialogProps) {
   // The form starts from the project each time the dialog opens.
@@ -31,20 +45,24 @@ export function EditProjectDialog({ open, onOpenChange, project, onSaved }: Edit
   const [editDescription, setEditDescription] = React.useState(project.description || "");
   const [isUpdatingProject, setIsUpdatingProject] = React.useState(false);
   const [editProjectError, setEditProjectError] = React.useState<string | null>(null);
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<ProjectField>();
 
   const handleSaveProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editName.trim()) {
-      setEditProjectError("Project title is required.");
-      return;
-    }
+    const invalid: FieldErrors<ProjectField> = {};
+    if (!editName.trim()) invalid["project-title"] = "Project title is required.";
     if (!editClientOrProduct.trim()) {
-      setEditProjectError("Target user or client is required.");
+      invalid["project-client"] = "Target user or client is required.";
+    }
+    setErrors(invalid);
+    setEditProjectError(null);
+    if (Object.keys(invalid).length > 0) {
+      focusFirstError([...FIELD_ORDER]);
       return;
     }
 
     setIsUpdatingProject(true);
-    setEditProjectError(null);
     try {
       const updated = await updateProject(project.id, {
         name: editName.trim(),
@@ -54,10 +72,13 @@ export function EditProjectDialog({ open, onOpenChange, project, onSaved }: Edit
       onSaved(updated);
       onOpenChange(false);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || "Failed to update project.";
-      setEditProjectError(msg);
+      const server = serverFieldErrors(err, SERVER_FIELDS, {
+        fallback: "Couldn't save the project.",
+        labels: { name: "Project title", clientOrProduct: "Target user or client" },
+      });
+      setErrors(server.fieldErrors);
+      setEditProjectError(server.formError);
+      focusFirstError([...FIELD_ORDER]);
     } finally {
       setIsUpdatingProject(false);
     }
@@ -66,7 +87,7 @@ export function EditProjectDialog({ open, onOpenChange, project, onSaved }: Edit
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md sm:max-w-lg rounded-[14px] p-6">
-        <form onSubmit={handleSaveProject} className="space-y-4">
+        <form onSubmit={handleSaveProject} noValidate className="space-y-4">
           <DialogHeader>
             <DialogTitle className="text-xl font-heading font-medium text-foreground">
               Edit project details
@@ -76,57 +97,70 @@ export function EditProjectDialog({ open, onOpenChange, project, onSaved }: Edit
             </DialogDescription>
           </DialogHeader>
 
-          {editProjectError && (
-            <div className="rounded-[10px] bg-destructive/10 border border-destructive/20 p-3 text-xs text-destructive">
-              {editProjectError}
-            </div>
-          )}
+          <FormAlert message={editProjectError} />
 
           <div className="space-y-4 py-1">
-            <div className="space-y-1.5">
-              <Label htmlFor="project-title" className="text-sm font-medium text-foreground">
-                Project title <span className="text-destructive">*</span>
-              </Label>
+            <FormField
+              id="project-title"
+              label="Project title"
+              required
+              error={errors["project-title"]}
+              labelClassName="text-sm font-medium text-foreground"
+            >
               <Input
-                id="project-title"
+                {...fieldControlProps("project-title", errors["project-title"])}
+                aria-required
                 value={editName}
-                onChange={(e) => setEditName(e.target.value)}
+                onChange={(e) => {
+                  setEditName(e.target.value);
+                  clearFieldError("project-title");
+                }}
                 placeholder="e.g. Acme Bank mobile app"
                 maxLength={160}
                 className="rounded-[10px] text-sm"
-                required
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="project-client" className="text-sm font-medium text-foreground">
-                Target user or client <span className="text-destructive">*</span>
-              </Label>
+            <FormField
+              id="project-client"
+              label="Target user or client"
+              required
+              error={errors["project-client"]}
+              labelClassName="text-sm font-medium text-foreground"
+            >
               <Input
-                id="project-client"
+                {...fieldControlProps("project-client", errors["project-client"])}
+                aria-required
                 value={editClientOrProduct}
-                onChange={(e) => setEditClientOrProduct(e.target.value)}
+                onChange={(e) => {
+                  setEditClientOrProduct(e.target.value);
+                  clearFieldError("project-client");
+                }}
                 placeholder="e.g. Students, young adults, retail shoppers"
                 maxLength={160}
                 className="rounded-[10px] text-sm"
-                required
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="project-description" className="text-sm font-medium text-foreground">
-                Description
-              </Label>
+            <FormField
+              id="project-description"
+              label="Description"
+              error={errors["project-description"]}
+              labelClassName="text-sm font-medium text-foreground"
+            >
               <Textarea
-                id="project-description"
+                {...fieldControlProps("project-description", errors["project-description"])}
                 rows={3}
                 value={editDescription}
-                onChange={(e) => setEditDescription(e.target.value)}
+                onChange={(e) => {
+                  setEditDescription(e.target.value);
+                  clearFieldError("project-description");
+                }}
                 placeholder="What is this project aiming to solve?"
                 maxLength={5000}
                 className="rounded-[10px] text-sm leading-relaxed"
               />
-            </div>
+            </FormField>
           </div>
 
           <DialogFooter className="flex items-center justify-end gap-2 pt-2">

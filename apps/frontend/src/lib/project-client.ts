@@ -1,4 +1,10 @@
-import { apiFetch } from "./api-client";
+import { apiFetch, apiFetchWithCache, CACHE_MINUTES } from "./api-client";
+
+/** Read options for cached GETs. */
+export interface ReadOptions {
+  /** Skip the cache and fetch again (polling, explicit refresh). */
+  fresh?: boolean;
+}
 
 export type ProjectPlatform = "DESKTOP" | "MOBILE" | "TABLET";
 
@@ -26,6 +32,8 @@ export interface ProjectDetails {
   description?: string | null;
   targetAudience?: string | null;
   status: string;
+  /** The viewer's role on this project. */
+  role?: ProjectRole;
   createdAt: string;
   updatedAt: string;
 }
@@ -118,6 +126,9 @@ export interface UserStoryItem {
   description?: string | null;
   acceptanceCriteria?: string | null;
   problemStatement?: string | null;
+  draftPrompt?: Record<string, unknown> | null;
+  draftStatus?: "IDLE" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
+  draftError?: string | null;
   status?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -127,6 +138,7 @@ export interface UserStoryItem {
   want?: string;
   benefit?: string;
   successMetric?: string;
+  /** Personas the story targets (its Scope), stored as story-persona links. */
   personaIds?: string[];
   screenScope?: string[];
   devices?: string[];
@@ -152,6 +164,8 @@ export interface CreateUserStoryPayload {
   acceptanceCriteria?: string | null;
   problemStatement?: string | null;
   status?: "DRAFT" | "READY" | "IN_PROGRESS" | "DONE" | "ARCHIVED";
+  /** Personas the story targets; replaces the current list on update. */
+  personaIds?: string[];
 }
 
 export interface DesignRoundItem {
@@ -188,23 +202,22 @@ export interface StartGenerationJobPayload {
   idempotencyKey?: string;
 }
 
-/** Project API calls */
-export async function createProject(
-  workspaceId: string,
-  payload: CreateProjectPayload
+/** Project API calls (create: `createProject` in services/project.service) */
+export async function getProject(
+  projectId: string,
+  options: ReadOptions = {}
 ): Promise<ProjectDetails> {
-  return apiFetch<ProjectDetails>(`/workspaces/${workspaceId}/projects`, {
-    method: "POST",
-    body: JSON.stringify(payload),
+  return apiFetchWithCache<ProjectDetails>(`/projects/${projectId}`, {
+    cacheMinutes: CACHE_MINUTES.shared,
+    forceRefresh: options.fresh,
   });
 }
 
-export async function getProject(projectId: string): Promise<ProjectDetails> {
-  return apiFetch<ProjectDetails>(`/projects/${projectId}`);
-}
-
-export async function getProjectById(projectId: string): Promise<ProjectDetails> {
-  return getProject(projectId);
+export async function getProjectById(
+  projectId: string,
+  options?: ReadOptions
+): Promise<ProjectDetails> {
+  return getProject(projectId, options);
 }
 
 export async function updateProject(
@@ -221,7 +234,9 @@ export async function updateProject(
 export async function getDesignIntent(
   projectId: string
 ): Promise<DesignIntentDetail> {
-  return apiFetch<DesignIntentDetail>(`/projects/${projectId}/design-intent`);
+  return apiFetchWithCache<DesignIntentDetail>(`/projects/${projectId}/design-intent`, {
+    cacheMinutes: CACHE_MINUTES.stable,
+  });
 }
 
 export async function putDesignIntent(
@@ -235,9 +250,14 @@ export async function putDesignIntent(
 }
 
 /** Persona API calls */
-export async function listPersonas(projectId: string): Promise<PersonaItem[]> {
-  const res = await apiFetch<PersonaItem[] | { data: PersonaItem[] }>(
-    `/projects/${projectId}/personas`
+export async function listPersonas(
+  projectId: string,
+  origin?: "MANUAL" | "AI"
+): Promise<PersonaItem[]> {
+  const query = origin ? `?origin=${origin}` : "";
+  const res = await apiFetchWithCache<PersonaItem[] | { data: PersonaItem[] }>(
+    `/projects/${projectId}/personas${query}`,
+    { cacheMinutes: CACHE_MINUTES.stable }
   );
   return Array.isArray(res) ? res : res.data || [];
 }
@@ -265,8 +285,9 @@ export async function deletePersona(
 export async function listProjectMembers(
   projectId: string
 ): Promise<ProjectMemberItem[]> {
-  const res = await apiFetch<ProjectMemberItem[] | { data: ProjectMemberItem[] }>(
-    `/projects/${projectId}/members`
+  const res = await apiFetchWithCache<ProjectMemberItem[] | { data: ProjectMemberItem[] }>(
+    `/projects/${projectId}/members`,
+    { cacheMinutes: CACHE_MINUTES.shared }
   );
   return Array.isArray(res) ? res : res.data || [];
 }
@@ -307,10 +328,13 @@ export async function removeProjectMember(
 
 /** User Stories API calls */
 export async function listUserStories(
-  projectId: string
+  projectId: string,
+  options: ReadOptions = {}
 ): Promise<UserStoryItem[]> {
-  const res = await apiFetch<UserStoryItem[] | { data: UserStoryItem[] }>(
-    `/projects/${projectId}/user-stories`
+  // Short-lived: a running generation changes each story's design cycle.
+  const res = await apiFetchWithCache<UserStoryItem[] | { data: UserStoryItem[] }>(
+    `/projects/${projectId}/user-stories`,
+    { cacheMinutes: CACHE_MINUTES.live, forceRefresh: options.fresh }
   );
   return Array.isArray(res) ? res : res.data || [];
 }
@@ -319,7 +343,9 @@ export async function getUserStoryById(
   projectId: string,
   storyId: string
 ): Promise<UserStoryItem> {
-  return apiFetch<UserStoryItem>(`/projects/${projectId}/user-stories/${storyId}`);
+  return apiFetchWithCache<UserStoryItem>(`/projects/${projectId}/user-stories/${storyId}`, {
+    cacheMinutes: CACHE_MINUTES.live,
+  });
 }
 
 export async function createUserStory(
@@ -332,10 +358,22 @@ export async function createUserStory(
   });
 }
 
+/**
+ * Deletes a user story (soft delete on the server: hidden from the project,
+ * its running generations stop; kept for a future recycle bin).
+ */
+export async function deleteUserStory(projectId: string, storyId: string): Promise<void> {
+  return apiFetch<void>(`/projects/${projectId}/user-stories/${storyId}`, {
+    method: "DELETE",
+  });
+}
+
 export async function updateUserStory(
   projectId: string,
   storyId: string,
-  payload: Partial<CreateUserStoryPayload>
+  payload: Partial<CreateUserStoryPayload> & {
+    draftPrompt?: Record<string, unknown> | null;
+  }
 ): Promise<UserStoryItem> {
   return apiFetch<UserStoryItem>(`/projects/${projectId}/user-stories/${storyId}`, {
     method: "PATCH",

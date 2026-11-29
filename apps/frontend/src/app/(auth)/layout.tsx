@@ -30,24 +30,29 @@ function AuthLayoutContent({ children }: { children: React.ReactNode }) {
   }, [isLoading, leaving, router]);
 
   // Don't flash the form while the session is checked or while leaving.
-  if (guarded && (isLoading || leaving)) {
-    return <div className="min-h-screen bg-[var(--cyc-bg-brand)]" />;
-  }
+  // Keep children mounted (only hidden) so the page segment still renders
+  // during prerender and instant-navigation validation.
+  const blocked = guarded && (isLoading || leaving);
 
   return (
     <div
       className="min-h-screen flex flex-col bg-[var(--cyc-bg-brand)]"
       style={{ background: "var(--cyc-bg-brand)" }}
     >
-      <Navbar variant="auth" />
+      <div
+        className={blocked ? "invisible flex flex-1 flex-col" : "contents"}
+        aria-hidden={blocked || undefined}
+      >
+        <Navbar variant="auth" />
 
-      <MobileDesktopNotice sessionCode={sessionCode}>
-        <main className="flex-1 flex justify-center px-4 pt-[80px] pb-16">
-          <div className="w-[440px] max-w-full flex flex-col gap-4">
-            {children}
-          </div>
-        </main>
-      </MobileDesktopNotice>
+        <MobileDesktopNotice sessionCode={sessionCode}>
+          <main className="flex-1 flex justify-center px-4 pt-[80px] pb-16">
+            <div className="w-[440px] max-w-full flex flex-col gap-4">
+              {children}
+            </div>
+          </main>
+        </MobileDesktopNotice>
+      </div>
     </div>
   );
 }

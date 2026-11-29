@@ -3,10 +3,13 @@
 import React, { createContext, useContext, useState, useEffect, Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { getProjectById, ProjectDetails } from "@/lib/project-client";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 
 export interface BreadcrumbSegment {
   label: string;
   href?: string;
+  /** Full text shown on hover when the label is a short key ("US1"). */
+  title?: string;
 }
 
 interface BreadcrumbContextType {
@@ -33,6 +36,8 @@ function BreadcrumbPathnameSync({
 
   const match = pathname.match(/\/projects\/([a-zA-Z0-9-]+)/);
   const projectId = match && match[1] !== "new" ? match[1] : null;
+  // A renamed project shows its new name in the trail without a refresh.
+  const projectVersion = useApiDataVersion(projectId && `/projects/${projectId}`);
 
   useEffect(() => {
     if (prevPathnameRef.current !== pathname) {
@@ -61,7 +66,7 @@ function BreadcrumbPathnameSync({
     return () => {
       active = false;
     };
-  }, [projectId, onSetProject]);
+  }, [projectId, onSetProject, projectVersion]);
 
   return null;
 }

@@ -19,6 +19,19 @@ export function getInitials(nameOrEmail: string | null | undefined, fallback = "
 }
 
 /**
+ * Extract workspace initial to be a workspace avatar.
+ * 
+ * @param name
+ * @returns up to 2 characters
+ */
+export function getWorkspaceInitials(name: string): string {
+  return name.trim() ? name.split(" ").map(W=>W.trim())
+        .slice(0, 2).map((w) => w[0]).join("")
+        .toUpperCase(): "WS";
+}
+
+
+/**
  * Formats a ProjectRole enum string into human-readable display text.
  */
 export function formatProjectRole(role?: ProjectRole | string): string {

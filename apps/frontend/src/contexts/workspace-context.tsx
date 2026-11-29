@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { useAuth } from "./auth-context";
 import { listWorkspaces } from "@/services/workspace.service";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 import type { WorkspaceRole, Workspace } from "@/types/workspace";
 
 export type { WorkspaceRole, Workspace };
@@ -54,6 +55,8 @@ export function WorkspaceProvider({
   children: React.ReactNode;
 }) {
   const { user } = useAuth();
+  // Reloads after a workspace is created, renamed or given a new picture.
+  const workspacesVersion = useApiDataVersion(user ? "/workspaces" : null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>(initialWorkspaces);
   const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(
     initialWorkspaces.length > 0 ? initialWorkspaces[0] : null
@@ -70,6 +73,8 @@ export function WorkspaceProvider({
 
     try {
       setIsLoading(true);
+      // Called after a write, which already cleared the cache: a plain read
+      // fetches anew and shares the request with the reload below.
       const rawList = await listWorkspaces();
       const list = rawList.map((ws) => ({
         ...ws,
@@ -150,7 +155,7 @@ export function WorkspaceProvider({
     return () => {
       isMounted = false;
     };
-  }, [user]);
+  }, [user, workspacesVersion]);
 
   // According to Figma Screen 9 Tester (Node 221:4357):
   // User is in Tester mode when they have no workspaces.

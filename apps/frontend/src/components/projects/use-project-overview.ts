@@ -13,6 +13,7 @@ import {
   ReportItem,
   AuditLogItem,
 } from "@/lib/project-client";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 
 interface ProjectDataCache {
   project: ProjectDetails;
@@ -50,6 +51,9 @@ export function useProjectOverview(projectId: string) {
   );
   // Only show initial loading state if we have no cached data at all
   const [isLoading, setIsLoading] = React.useState(!cachedData);
+  // Any write to this project (an edit, a new story, a finished generation)
+  // reloads the tabs; the cached data stays on screen meanwhile.
+  const projectVersion = useApiDataVersion(projectId && `/projects/${projectId}`);
 
   React.useEffect(() => {
     let active = true;
@@ -100,7 +104,7 @@ export function useProjectOverview(projectId: string) {
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, [projectId, projectVersion]);
 
   /** Shows (and caches) the project as returned by an update. */
   const projectUpdated = React.useCallback(
@@ -114,5 +118,20 @@ export function useProjectOverview(projectId: string) {
     [projectId]
   );
 
-  return { project, stories, sessions, reports, auditLogs, isLoading, projectUpdated };
+  /** Drops a deleted story from the lists (and the cache). */
+  const storyDeleted = React.useCallback(
+    (storyId: string) => {
+      setStories((prev) => prev.filter((s) => s.id !== storyId));
+      const existing = projectDataCache.get(projectId);
+      if (existing) {
+        projectDataCache.set(projectId, {
+          ...existing,
+          stories: existing.stories.filter((s) => s.id !== storyId),
+        });
+      }
+    },
+    [projectId]
+  );
+
+  return { project, stories, sessions, reports, auditLogs, isLoading, projectUpdated, storyDeleted };
 }

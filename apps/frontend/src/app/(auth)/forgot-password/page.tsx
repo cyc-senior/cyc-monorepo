@@ -4,7 +4,8 @@ import * as React from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { FormField, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors } from "@/lib/use-field-errors";
 import {
   Card,
   CardContent,
@@ -18,7 +19,8 @@ const COUNTDOWN_SECONDS = 60;
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<"forgot-email">();
   const [submitted, setSubmitted] = React.useState(false);
   const [countdown, setCountdown] = React.useState(COUNTDOWN_SECONDS);
 
@@ -38,15 +40,19 @@ export default function ForgotPasswordPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const showEmailError = (message: string) => {
+      setErrors({ "forgot-email": message });
+      focusFirstError(["forgot-email"]);
+    };
     if (!email.trim()) {
-      setError("Email is required");
+      showEmailError("Email is required");
       return;
     }
     if (!EMAIL_REGEX.test(email.trim())) {
-      setError("Please enter a valid email (e.g. you@company.com)");
+      showEmailError("Please enter a valid email (e.g. you@company.com)");
       return;
     }
-    setError(null);
+    setErrors({});
     setSubmitted(true);
     setCountdown(COUNTDOWN_SECONDS);
   };
@@ -90,25 +96,24 @@ export default function ForgotPasswordPage() {
                   </div>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="forgot-email">
-                        Email <span className="text-destructive">*</span>
-                      </Label>
+                    <FormField
+                      id="forgot-email"
+                      label="Email"
+                      required
+                      error={errors["forgot-email"]}
+                    >
                       <Input
-                        id="forgot-email"
+                        {...fieldControlProps("forgot-email", errors["forgot-email"])}
+                        aria-required
                         type="email"
                         placeholder="you@company.com"
                         value={email}
-                        error={!!error}
                         onChange={(e) => {
                           setEmail(e.target.value);
-                          if (error) setError(null);
+                          clearFieldError("forgot-email");
                         }}
                       />
-                      {error && (
-                        <p className="text-xs text-destructive">{error}</p>
-                      )}
-                    </div>
+                    </FormField>
 
                     <Button type="submit" className="w-full cursor-pointer">
                       Send reset link

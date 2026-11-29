@@ -1,4 +1,4 @@
-import { API_URL, apiFetch } from "@/lib/api-client";
+import { API_URL, apiFetch, clearApiCache } from "@/lib/api-client";
 import { fetchSse, readSseStream } from "@/lib/sse";
 
 /** Backend generation job lifecycle. */
@@ -26,6 +26,7 @@ export interface GenerationProgress {
   of: number;
   attempt?: number;
   receivedChars?: number;
+  thoughtChars?: number;
   /** Live reasoning or thinking text emitted by the model. */
   thought?: string;
   /** Errors found by the last check. */
@@ -51,6 +52,16 @@ export interface GenerationOutputVariant {
   rationale?: string;
   thought?: string;
   issues?: Array<{ message: string; criterion?: string }>;
+  /** Accessibility/markup warnings left in a passed design. */
+  warnings?: number;
+  /** What the sanitizer removed (scripts, handlers, external resources…). */
+  removed?: string[];
+  /** Measured time in the model's reasoning phase (jobs since the trace update). */
+  thinkingMs?: number;
+  /** Measured time to build and check this design. */
+  durationMs?: number;
+  /** Real completion tokens billed for this design. */
+  completionTokens?: number;
 }
 
 export interface GenerationJob {
@@ -280,8 +291,13 @@ export async function followJobEvents(
       }
       await readSseStream(res.body, (event) => {
         if (typeof event.data !== "object" || event.data === null) return;
+        if (FINAL_EVENTS.has(event.type)) {
+          finished = true;
+          // The job ended on the server: cached stories and project
+          // summaries still show it running.
+          clearApiCache(`/projects/${projectId}`);
+        }
         onEvent(event as JobEvent);
-        if (FINAL_EVENTS.has(event.type)) finished = true;
       });
     } catch (error) {
       if (signal.aborted) return;

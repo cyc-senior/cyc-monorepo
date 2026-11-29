@@ -12,6 +12,7 @@ import axios from "axios";
 import { User } from "@/types/auth";
 import {
   apiFetch,
+  clearApiCache,
   refreshAccessToken,
   setAccessToken as setClientAccessToken,
 } from "@/lib/api-client";
@@ -60,6 +61,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const setSession = useCallback(
     async (newToken: string): Promise<User | null> => {
+      // A new sign-in may be a different account.
+      clearApiCache();
       setClientAccessToken(newToken);
       setToken(newToken);
       return await fetchProfile();
@@ -84,6 +87,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async (): Promise<void> => {
     forgetReturnTo();
+    // Before the request, so cached data is gone even if logout fails.
+    clearApiCache();
     await apiFetch("/auth/logout", {
       method: "POST",
       data: {},
