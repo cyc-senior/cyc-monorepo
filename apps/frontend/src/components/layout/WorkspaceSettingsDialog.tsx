@@ -53,7 +53,7 @@ function WorkspaceSettingsContent({
   workspace,
   onOpenChange,
 }: WorkspaceSettingsContentProps) {
-  const { refreshWorkspaces, setWorkspaceAvatar } = useWorkspace();
+  const { refreshWorkspaces } = useWorkspace();
 
   const [name, setName] = useState(workspace.name || "");
   const [serverError, setServerError] = useState<string | null>(null);
@@ -134,14 +134,10 @@ function WorkspaceSettingsContent({
         step = "workspace";
         // Uploaded: a retry after a failed invitation must not upload again.
         setAvatarFile(null);
-        if (avatarPreview) {
-          setWorkspaceAvatar(workspace.id, avatarPreview);
-        }
       } else if (!avatarPreview && workspace.avatarUrl) {
         step = "remove";
         await removeWorkspacePicture(workspace.id);
         step = "workspace";
-        setWorkspaceAvatar(workspace.id, null);
       }
 
       // 3. Send invitations for non-empty emails
