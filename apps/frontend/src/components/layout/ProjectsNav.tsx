@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/contexts/workspace-context";
 import { listWorkspaceProjects } from "@/services/project.service";
 import { listUserStories, UserStoryItem } from "@/lib/project-client";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 import { STORIES_CHANGED_EVENT } from "@/components/projects/StoryCard";
 import {
   CycleStep,
@@ -137,20 +138,29 @@ export function ProjectsNav() {
   const tab = searchParams.get("tab");
 
   // Projects of the workspace, refreshed when another project is opened.
+  // Keyed by id: a new workspace object with the same id must not refetch.
+  const workspaceId = currentWorkspace?.id;
+  const projectsVersion = useApiDataVersion(
+    workspaceId && `/workspaces/${workspaceId}/projects`
+  );
   React.useEffect(() => {
-    if (!currentWorkspace) return;
+    if (!workspaceId) return;
     let active = true;
-    listWorkspaceProjects(currentWorkspace.id)
+    listWorkspaceProjects(workspaceId)
       .then((list) => active && setProjects(list))
       .catch(() => active && setProjects([]));
     return () => {
       active = false;
     };
-  }, [currentWorkspace, currentProjectId]);
+  }, [workspaceId, currentProjectId, projectsVersion]);
 
   const isOpen = (id: string) => expanded[id] ?? id === currentProjectId;
   const openIds = projects.map((p) => p.id).filter(isOpen);
   const openKey = openIds.join(",");
+  // Reloads the open projects' stories after a story is edited anywhere.
+  const storiesDataVersion = useApiDataVersion(
+    ...openIds.map((id) => `/projects/${id}/user-stories`)
+  );
 
   // Stories (with their design cycle) of every expanded project; refreshed on
   // navigation, and periodically while a generation runs.
@@ -158,17 +168,20 @@ export function ProjectsNav() {
   React.useEffect(() => {
     if (!openKey) return;
     let active = true;
-    const load = () =>
+    // Polling skips the cache: it is there to see the generation move on.
+    const load = (fresh = false) =>
       Promise.all(
-        openKey.split(",").map(async (id) => [id, await listUserStories(id).catch(() => [])] as const)
+        openKey
+          .split(",")
+          .map(async (id) => [id, await listUserStories(id, { fresh }).catch(() => [])] as const)
       ).then((entries) => active && setStories((prev) => ({ ...prev, ...Object.fromEntries(entries) })));
     void load();
-    const timer = generating ? setInterval(load, ACTIVE_REFRESH_MS) : undefined;
+    const timer = generating ? setInterval(() => void load(true), ACTIVE_REFRESH_MS) : undefined;
     return () => {
       active = false;
       if (timer) clearInterval(timer);
     };
-  }, [openKey, pathname, generating, storiesVersion]);
+  }, [openKey, pathname, generating, storiesVersion, storiesDataVersion]);
 
   const recent = React.useMemo(() => {
     const sorted = [...projects].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));

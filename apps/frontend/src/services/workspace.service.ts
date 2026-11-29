@@ -1,4 +1,4 @@
-import { api } from "@/lib/api-client";
+import { api, apiFetchWithCache, CACHE_MINUTES } from "@/lib/api-client";
 import type {
   WorkspaceRole,
   PaginatedWorkspacesResponse,
@@ -8,13 +8,15 @@ import type {
 /**
  * Fetches all workspaces the current user belongs to.
  */
-export async function listWorkspaces(): Promise<Workspace[]> {
+export async function listWorkspaces(
+  options: { fresh?: boolean } = {}
+): Promise<Workspace[]> {
   // Backend: WorkspaceDto now includes `avatarUrl`; the returned URL is a
   // public picture endpoint backed by the workspace's stored blob.
-  const response = await api.get<PaginatedWorkspacesResponse | Workspace[]>(
-    "/workspaces"
+  const payload = await apiFetchWithCache<PaginatedWorkspacesResponse | Workspace[]>(
+    "/workspaces",
+    { cacheMinutes: CACHE_MINUTES.stable, forceRefresh: options.fresh }
   );
-  const payload = response.data;
   return Array.isArray(payload) ? payload : payload?.data || [];
 }
 

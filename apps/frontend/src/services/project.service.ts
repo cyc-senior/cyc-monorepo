@@ -1,4 +1,4 @@
-import { api } from "@/lib/api-client";
+import { api, apiFetchWithCache, CACHE_MINUTES } from "@/lib/api-client";
 import type {
   CreateProjectPayload,
   ProjectsResponse,
@@ -9,15 +9,17 @@ import type {
  * Lists all projects in the given workspace.
  */
 export async function listWorkspaceProjects(
-  workspaceId: string
+  workspaceId: string,
+  options: { fresh?: boolean } = {}
 ): Promise<ProjectWithRole[]> {
   // Backend: ProjectWithRoleDto includes dashboard summaries (active round,
   // tester progress, variant count, status badge, attention flag, members and
   // the latest design thumbnail) in addition to the basic project fields.
-  const response = await api.get<ProjectsResponse | ProjectWithRole[]>(
-    `/workspaces/${workspaceId}/projects`
+  // Cached: the projects page, sidebar count and sidebar tree all read it.
+  const payload = await apiFetchWithCache<ProjectsResponse | ProjectWithRole[]>(
+    `/workspaces/${workspaceId}/projects`,
+    { cacheMinutes: CACHE_MINUTES.shared, forceRefresh: options.fresh }
   );
-  const payload = response.data;
   return Array.isArray(payload) ? payload : payload?.data || [];
 }
 

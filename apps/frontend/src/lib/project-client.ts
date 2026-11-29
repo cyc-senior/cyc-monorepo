@@ -1,4 +1,10 @@
-import { apiFetch } from "./api-client";
+import { apiFetch, apiFetchWithCache, CACHE_MINUTES } from "./api-client";
+
+/** Read options for cached GETs. */
+export interface ReadOptions {
+  /** Skip the cache and fetch again (polling, explicit refresh). */
+  fresh?: boolean;
+}
 
 export type ProjectPlatform = "DESKTOP" | "MOBILE" | "TABLET";
 
@@ -196,23 +202,22 @@ export interface StartGenerationJobPayload {
   idempotencyKey?: string;
 }
 
-/** Project API calls */
-export async function createProject(
-  workspaceId: string,
-  payload: CreateProjectPayload
+/** Project API calls (create: `createProject` in services/project.service) */
+export async function getProject(
+  projectId: string,
+  options: ReadOptions = {}
 ): Promise<ProjectDetails> {
-  return apiFetch<ProjectDetails>(`/workspaces/${workspaceId}/projects`, {
-    method: "POST",
-    body: JSON.stringify(payload),
+  return apiFetchWithCache<ProjectDetails>(`/projects/${projectId}`, {
+    cacheMinutes: CACHE_MINUTES.shared,
+    forceRefresh: options.fresh,
   });
 }
 
-export async function getProject(projectId: string): Promise<ProjectDetails> {
-  return apiFetch<ProjectDetails>(`/projects/${projectId}`);
-}
-
-export async function getProjectById(projectId: string): Promise<ProjectDetails> {
-  return getProject(projectId);
+export async function getProjectById(
+  projectId: string,
+  options?: ReadOptions
+): Promise<ProjectDetails> {
+  return getProject(projectId, options);
 }
 
 export async function updateProject(
@@ -229,7 +234,9 @@ export async function updateProject(
 export async function getDesignIntent(
   projectId: string
 ): Promise<DesignIntentDetail> {
-  return apiFetch<DesignIntentDetail>(`/projects/${projectId}/design-intent`);
+  return apiFetchWithCache<DesignIntentDetail>(`/projects/${projectId}/design-intent`, {
+    cacheMinutes: CACHE_MINUTES.stable,
+  });
 }
 
 export async function putDesignIntent(
@@ -248,8 +255,9 @@ export async function listPersonas(
   origin?: "MANUAL" | "AI"
 ): Promise<PersonaItem[]> {
   const query = origin ? `?origin=${origin}` : "";
-  const res = await apiFetch<PersonaItem[] | { data: PersonaItem[] }>(
-    `/projects/${projectId}/personas${query}`
+  const res = await apiFetchWithCache<PersonaItem[] | { data: PersonaItem[] }>(
+    `/projects/${projectId}/personas${query}`,
+    { cacheMinutes: CACHE_MINUTES.stable }
   );
   return Array.isArray(res) ? res : res.data || [];
 }
@@ -277,8 +285,9 @@ export async function deletePersona(
 export async function listProjectMembers(
   projectId: string
 ): Promise<ProjectMemberItem[]> {
-  const res = await apiFetch<ProjectMemberItem[] | { data: ProjectMemberItem[] }>(
-    `/projects/${projectId}/members`
+  const res = await apiFetchWithCache<ProjectMemberItem[] | { data: ProjectMemberItem[] }>(
+    `/projects/${projectId}/members`,
+    { cacheMinutes: CACHE_MINUTES.shared }
   );
   return Array.isArray(res) ? res : res.data || [];
 }
@@ -319,10 +328,13 @@ export async function removeProjectMember(
 
 /** User Stories API calls */
 export async function listUserStories(
-  projectId: string
+  projectId: string,
+  options: ReadOptions = {}
 ): Promise<UserStoryItem[]> {
-  const res = await apiFetch<UserStoryItem[] | { data: UserStoryItem[] }>(
-    `/projects/${projectId}/user-stories`
+  // Short-lived: a running generation changes each story's design cycle.
+  const res = await apiFetchWithCache<UserStoryItem[] | { data: UserStoryItem[] }>(
+    `/projects/${projectId}/user-stories`,
+    { cacheMinutes: CACHE_MINUTES.live, forceRefresh: options.fresh }
   );
   return Array.isArray(res) ? res : res.data || [];
 }
@@ -331,7 +343,9 @@ export async function getUserStoryById(
   projectId: string,
   storyId: string
 ): Promise<UserStoryItem> {
-  return apiFetch<UserStoryItem>(`/projects/${projectId}/user-stories/${storyId}`);
+  return apiFetchWithCache<UserStoryItem>(`/projects/${projectId}/user-stories/${storyId}`, {
+    cacheMinutes: CACHE_MINUTES.live,
+  });
 }
 
 export async function createUserStory(

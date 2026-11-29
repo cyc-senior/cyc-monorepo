@@ -1,4 +1,4 @@
-import { API_URL, apiFetch } from "@/lib/api-client";
+import { API_URL, apiFetch, clearApiCache } from "@/lib/api-client";
 import { fetchSse, readSseStream } from "@/lib/sse";
 
 /** Backend generation job lifecycle. */
@@ -291,8 +291,13 @@ export async function followJobEvents(
       }
       await readSseStream(res.body, (event) => {
         if (typeof event.data !== "object" || event.data === null) return;
+        if (FINAL_EVENTS.has(event.type)) {
+          finished = true;
+          // The job ended on the server: cached stories and project
+          // summaries still show it running.
+          clearApiCache(`/projects/${projectId}`);
+        }
         onEvent(event as JobEvent);
-        if (FINAL_EVENTS.has(event.type)) finished = true;
       });
     } catch (error) {
       if (signal.aborted) return;

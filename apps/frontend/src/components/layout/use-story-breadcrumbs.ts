@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useBreadcrumbs } from "@/contexts/breadcrumb-context";
 import { listUserStories, UserStoryItem } from "@/lib/project-client";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 import { designStepLabel, storyCode } from "@/lib/design-cycle";
 
 /**
@@ -24,6 +25,8 @@ export function useStoryBreadcrumbs(
 ) {
   const { project, setBreadcrumbs } = useBreadcrumbs();
   const [stories, setStories] = React.useState<UserStoryItem[]>([]);
+  // A renamed story shows its new title without a page refresh.
+  const storiesVersion = useApiDataVersion(storyId && `/projects/${projectId}/user-stories`);
 
   React.useEffect(() => {
     if (!storyId) return;
@@ -34,7 +37,7 @@ export function useStoryBreadcrumbs(
     return () => {
       active = false;
     };
-  }, [projectId, storyId]);
+  }, [projectId, storyId, storiesVersion]);
 
   React.useEffect(() => {
     const story = stories.find((s) => s.id === storyId);

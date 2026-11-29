@@ -38,6 +38,10 @@ if (authChannel) {
     if (event.data?.type === "TOKEN_REFRESHED" && event.data.token) {
       inMemoryToken = event.data.token;
     }
+    // A write in another tab: clear (and refresh) the same reads here.
+    if (event.data?.type === "API_WRITE" && typeof event.data.url === "string") {
+      invalidateAfterWrite(event.data.url);
+    }
   };
 }
 
@@ -53,6 +57,10 @@ export function getAccessToken(): string | null {
  */
 export function setAccessToken(token: string | null) {
   inMemoryToken = token;
+  // Signed out: drop cached responses so the next account can't see them.
+  if (token === null) {
+    clearApiCache();
+  }
 }
 
 /**
@@ -150,6 +158,18 @@ api.interceptors.request.use(
   },
   (error: AxiosError) => Promise.reject(error)
 );
+
+// Response Interceptor: a successful write clears the cached reads it affects,
+// so callers never need to invalidate by hand.
+api.interceptors.response.use((response: AxiosResponse) => {
+  const method = (response.config.method || "get").toLowerCase();
+  if (method !== "get" && method !== "head" && method !== "options") {
+    const url = response.config.url || "";
+    invalidateAfterWrite(url);
+    authChannel?.postMessage({ type: "API_WRITE", url });
+  }
+  return response;
+});
 
 // Response Interceptor: handle 401 transparent token refresh
 api.interceptors.response.use(
@@ -274,44 +294,70 @@ export function wrapFetchWithCache<
 
     const forceRefresh = config?.forceRefresh ?? false;
 
-    // Bypass cache if no duration or forceRefresh requested
-    if (cacheMinutes <= 0 || forceRefresh) {
-      const directData = await requestFn(endpoint, config);
+    // Cache options are for this layer only; don't hand them to the request.
+    let requestConfig: CustomRequestConfig | undefined;
+    if (config) {
+      requestConfig = { ...config };
+      delete requestConfig.cacheMinutes;
+      delete requestConfig.forceRefresh;
+    }
+
+    // No caching requested: plain request
+    if (cacheMinutes <= 0) {
+      const directData = await requestFn(endpoint, requestConfig as Parameters<F>[1]);
       return directData as T;
     }
 
     const cacheKey = buildCacheKey(endpoint, config);
 
-    // 1. Return unexpired cached response if available
-    const cached = memoryCache.get(cacheKey);
-    const now = Date.now();
-    if (cached && cached.expiresAt > now) {
-      return cached.data as T;
+    if (!forceRefresh) {
+      // 1. Return unexpired cached response if available
+      const cached = memoryCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cloneData(cached.data) as T;
+      }
+
+      // 2. In-flight request deduplication (share existing pending request)
+      const existingInFlight = inFlightRequests.get(cacheKey);
+      if (existingInFlight) {
+        return cloneData(await existingInFlight) as T;
+      }
     }
 
-    // 2. In-flight request deduplication (share existing pending request)
-    const existingInFlight = inFlightRequests.get(cacheKey);
-    if (existingInFlight) {
-      return (await existingInFlight) as T;
-    }
-
-    // 3. Perform network call and cache the response
-    const fetchPromise = (async (): Promise<T> => {
+    // 3. Perform network call and cache the response. A forced refresh also
+    // stores its result, so the next normal call sees the fresh data.
+    // Assigned below; the body reads it only after its first await.
+    let fetchPromise: Promise<unknown> | undefined = undefined;
+    fetchPromise = (async () => {
       try {
-        const data = (await requestFn(endpoint, config)) as T;
-        memoryCache.set(cacheKey, {
-          data,
-          expiresAt: Date.now() + cacheMinutes * 60 * 1000,
-        });
+        const data = await requestFn(endpoint, requestConfig as Parameters<F>[1]);
+        // Skip the write when the entry was invalidated (or replaced by a
+        // newer request) while this one was in flight: its data may be stale.
+        if (inFlightRequests.get(cacheKey) === fetchPromise) {
+          memoryCache.set(cacheKey, {
+            data,
+            expiresAt: Date.now() + cacheMinutes * 60 * 1000,
+          });
+        }
         return data;
       } finally {
-        inFlightRequests.delete(cacheKey);
+        if (inFlightRequests.get(cacheKey) === fetchPromise) {
+          inFlightRequests.delete(cacheKey);
+        }
       }
     })();
 
     inFlightRequests.set(cacheKey, fetchPromise);
-    return fetchPromise;
+    return cloneData(await fetchPromise) as T;
   };
+}
+
+/**
+ * Each caller gets its own copy, so one caller sorting or editing the result
+ * can't change what the cache (and every other caller) sees.
+ */
+function cloneData<T>(data: T): T {
+  return data === undefined || data === null ? data : structuredClone(data);
 }
 
 /**
@@ -336,16 +382,115 @@ export async function apiFetch<T = unknown>(
 export const apiFetchWithCache = wrapFetchWithCache(apiFetch);
 
 /**
- * Invalidate specific endpoint cache or clear all cache.
+ * Invalidate one endpoint prefix (screens showing it reload), or, with no
+ * prefix, silently drop the whole cache (sign-out: nothing should reload).
  */
 export function clearApiCache(endpointPrefix?: string) {
   if (!endpointPrefix) {
     memoryCache.clear();
+    inFlightRequests.clear();
     return;
   }
-  for (const key of memoryCache.keys()) {
-    if (key.includes(endpointPrefix)) {
-      memoryCache.delete(key);
+  clearCacheWhere((key) => key.includes(endpointPrefix));
+}
+
+/**
+ * Drops matching entries. In-flight requests are dropped too, so a request
+ * that started before a change can't write its stale answer into the cache.
+ * Then tells the screens showing a matching path to reload.
+ */
+function clearCacheWhere(matches: (key: string) => boolean) {
+  for (const store of [memoryCache, inFlightRequests]) {
+    for (const key of store.keys()) {
+      if (matches(key)) {
+        store.delete(key);
+      }
     }
   }
+  notifyInvalidated(matches);
 }
+
+// ==========================================
+// Invalidation listeners
+// ==========================================
+
+interface InvalidationListener {
+  /** Cache keys (as `buildCacheKey` makes them) of the paths it shows. */
+  keys: string[];
+  onInvalidated: () => void;
+}
+
+const invalidationListeners = new Set<InvalidationListener>();
+const pendingListeners = new Set<InvalidationListener>();
+
+function notifyInvalidated(matches: (key: string) => boolean) {
+  for (const listener of invalidationListeners) {
+    if (listener.keys.some(matches)) pendingListeners.add(listener);
+  }
+  if (pendingListeners.size === 0) return;
+  // Batched: several writes in a row reload each screen once.
+  queueMicrotask(() => {
+    const due = [...pendingListeners];
+    pendingListeners.clear();
+    due.forEach((listener) => {
+      if (invalidationListeners.has(listener)) listener.onInvalidated();
+    });
+  });
+}
+
+/**
+ * Calls `onInvalidated` whenever the cached data of one of `paths` (GET
+ * endpoints, e.g. `/workspaces/abc/projects`) is invalidated by a write, in
+ * this tab or another. Returns the unsubscribe function.
+ */
+export function onApiCacheInvalidated(
+  paths: string[],
+  onInvalidated: () => void
+): () => void {
+  const listener: InvalidationListener = {
+    keys: paths.map((path) => buildCacheKey(path)),
+    onInvalidated,
+  };
+  invalidationListeners.add(listener);
+  return () => {
+    invalidationListeners.delete(listener);
+  };
+}
+
+/** A workspace's project list (`GET /workspaces/:id/projects`). */
+const WORKSPACE_PROJECTS_KEY = /:\/workspaces\/[^/?:]+\/projects[?:]/;
+
+/**
+ * Clears what a successful write to `url` may have changed:
+ * - `/projects/:id/...`: that project's reads, and the workspace project
+ *   lists (they carry each project's summary: round, progress, members).
+ * - `/workspaces...`: the workspace list and every workspace's project list.
+ * - `/auth/...` (sign-in, sign-out): the whole cache, silently.
+ * - anything else (`/users/me`, `/testing/...`): the whole cache.
+ */
+function invalidateAfterWrite(url: string) {
+  const path = url.replace(API_URL, "").split("?")[0];
+  const [, root, id] = path.split("/");
+
+  if (root === "projects" && id) {
+    clearCacheWhere(
+      (key) => key.includes(`/projects/${id}`) || WORKSPACE_PROJECTS_KEY.test(key)
+    );
+  } else if (root === "workspaces") {
+    clearCacheWhere((key) => key.includes(":/workspaces"));
+  } else if (root === "auth") {
+    clearApiCache();
+  } else {
+    clearCacheWhere(() => true);
+  }
+}
+
+/** Cache lifetimes (minutes) for the cached GET endpoints. */
+export const CACHE_MINUTES = {
+  /** Changes only through this app's own edits, which clear it. */
+  stable: 5,
+  /** Lists other people can also change (projects, members). */
+  shared: 1,
+  /** Data a running generation updates in the background (stories). */
+  live: 0.25,
+} as const;

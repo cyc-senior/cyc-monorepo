@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useWorkspace } from "@/contexts/workspace-context";
 import { listWorkspaceProjects } from "@/services/project.service";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 import { ProjectWithRole } from "@/types/project";
 import { Button } from "@/components/ui/button";
 import { CYCProjectCard, ProjectStatusBadge } from "@/components/projects";
@@ -51,6 +52,13 @@ function ProjectsView() {
 
   // Fetch projects for the active workspace from Backend API
   const workspaceId = currentWorkspace?.id;
+  // Reloads after a project is created or edited (here or in another tab).
+  const projectsVersion = useApiDataVersion(
+    workspaceId && `/workspaces/${workspaceId}/projects`
+  );
+  // The workspace whose list is on screen: a reload of it keeps the list up
+  // instead of flashing the loading state.
+  const shownWorkspaceRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -61,10 +69,13 @@ function ProjectsView() {
         return;
       }
       try {
-        setIsLoadingProjects(true);
+        if (shownWorkspaceRef.current !== workspaceId) {
+          setIsLoadingProjects(true);
+        }
         const list = await listWorkspaceProjects(workspaceId);
         if (isMounted) {
           setProjectsList(list);
+          shownWorkspaceRef.current = workspaceId;
         }
       } catch (err) {
         console.error(
@@ -86,7 +97,7 @@ function ProjectsView() {
     return () => {
       isMounted = false;
     };
-  }, [workspaceId]);
+  }, [workspaceId, projectsVersion]);
 
   const filteredProjects = useMemo(() => {
     let result = [...projectsList];

@@ -25,6 +25,7 @@ import { InviteWorkspaceDialog } from "@/components/projects/InviteWorkspaceDial
 import { WorkspaceSettingsDialog } from "./WorkspaceSettingsDialog";
 import { ProjectsNav } from "./ProjectsNav";
 import { listWorkspaceProjects } from "@/services/project.service";
+import { useApiDataVersion } from "@/lib/use-api-data-version";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   Folder01Icon,
@@ -58,6 +59,9 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
 
   // Project count shown under the workspace name (Figma workspace switcher).
   const workspaceId = currentWorkspace?.id;
+  const projectsVersion = useApiDataVersion(
+    workspaceId && `/workspaces/${workspaceId}/projects`
+  );
   React.useEffect(() => {
     if (!workspaceId || collapsed) return;
     let active = true;
@@ -67,7 +71,7 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
     return () => {
       active = false;
     };
-  }, [workspaceId, collapsed]);
+  }, [workspaceId, collapsed, projectsVersion]);
 
   // Top Nav Items
   const navItems = [
