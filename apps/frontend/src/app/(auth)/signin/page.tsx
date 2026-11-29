@@ -6,7 +6,8 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { FormField, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
 import {
   Card,
   CardContent,
@@ -30,6 +31,14 @@ function getSessionDetails(code: string) {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Control ids of each mode, in page order. */
+const JOIN_FIELD_ORDER = ["name", "session-email"] as const;
+const SIGNIN_FIELD_ORDER = ["email", "password"] as const;
+
+type SignInField =
+  | (typeof JOIN_FIELD_ORDER)[number]
+  | (typeof SIGNIN_FIELD_ORDER)[number];
 
 function GoogleIcon() {
   return (
@@ -73,19 +82,17 @@ function SignInContent() {
   const [name, setName] = React.useState("");
 
   // Validation states
-  const [errors, setErrors] = React.useState<{
-    email?: string;
-    password?: string;
-    name?: string;
-  }>({});
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<SignInField>();
 
   const validate = () => {
-    const newErrors: { email?: string; password?: string; name?: string } = {};
+    const newErrors: FieldErrors<SignInField> = {};
+    const emailField = session ? "session-email" : "email";
 
     if (!email.trim()) {
-      newErrors.email = "Email is required";
+      newErrors[emailField] = "Email is required";
     } else if (!EMAIL_REGEX.test(email.trim())) {
-      newErrors.email = "Please enter a valid email (e.g. you@company.com)";
+      newErrors[emailField] = "Please enter a valid email (e.g. you@company.com)";
     }
 
     if (session) {
@@ -99,6 +106,7 @@ function SignInContent() {
     }
 
     setErrors(newErrors);
+    focusFirstError([...(session ? JOIN_FIELD_ORDER : SIGNIN_FIELD_ORDER)]);
     return Object.keys(newErrors).length === 0;
   };
 
@@ -162,48 +170,42 @@ function SignInContent() {
           {session ? (
             /* Session Join Mode */
             <form onSubmit={handleJoinSession} className="space-y-4" noValidate>
-              <div className="space-y-1.5">
-                <Label htmlFor="name">
-                  Name <span className="text-destructive">*</span>
-                </Label>
+              <FormField
+                id="name"
+                label="Name"
+                required
+                error={errors.name}
+              >
                 <Input
-                  id="name"
+                  {...fieldControlProps("name", errors.name)}
+                  aria-required
                   placeholder="Jane Doe"
                   value={name}
-                  error={!!errors.name}
                   onChange={(e) => {
                     setName(e.target.value);
-                    if (errors.name) {
-                      setErrors((prev) => ({ ...prev, name: undefined }));
-                    }
+                    clearFieldError("name");
                   }}
                 />
-                {errors.name && (
-                  <p className="text-xs text-destructive">{errors.name}</p>
-                )}
-              </div>
+              </FormField>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="session-email">
-                  Email <span className="text-destructive">*</span>
-                </Label>
+              <FormField
+                id="session-email"
+                label="Email"
+                required
+                error={errors["session-email"]}
+              >
                 <Input
-                  id="session-email"
+                  {...fieldControlProps("session-email", errors["session-email"])}
+                  aria-required
                   type="email"
                   placeholder="you@company.com"
                   value={email}
-                  error={!!errors.email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (errors.email) {
-                      setErrors((prev) => ({ ...prev, email: undefined }));
-                    }
+                    clearFieldError("session-email");
                   }}
                 />
-                {errors.email && (
-                  <p className="text-xs text-destructive">{errors.email}</p>
-                )}
-              </div>
+              </FormField>
 
               <Button type="submit" className="w-full mt-2">
                 Join session
@@ -213,59 +215,51 @@ function SignInContent() {
             /* Regular Sign In Mode */
             <div className="space-y-4">
               <form onSubmit={handleStandardSubmit} className="space-y-4" noValidate>
-                <div className="space-y-1.5">
-                  <Label htmlFor="email">
-                    Email <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="email"
+                  label="Email"
+                  required
+                  error={errors.email}
+                >
                   <Input
-                    id="email"
+                    {...fieldControlProps("email", errors.email)}
+                    aria-required
                     type="email"
                     placeholder="you@company.com"
                     value={email}
-                    error={!!errors.email}
                     onChange={(e) => {
                       setEmail(e.target.value);
-                      if (errors.email) {
-                        setErrors((prev) => ({ ...prev, email: undefined }));
-                      }
+                      clearFieldError("email");
                     }}
                   />
-                  {errors.email && (
-                    <p className="text-xs text-destructive">{errors.email}</p>
-                  )}
-                </div>
+                </FormField>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="password">
-                      Password <span className="text-destructive">*</span>
-                    </Label>
+                <FormField
+                  id="password"
+                  label="Password"
+                  required
+                  error={errors.password}
+                  labelAction={
                     <Link
                       href="/forgot-password"
                       className="text-xs text-link font-medium hover:text-foreground transition-colors"
                     >
                       Forgot password?
                     </Link>
-                  </div>
+                  }
+                >
                   <Input
-                    id="password"
+                    {...fieldControlProps("password", errors.password)}
+                    aria-required
                     type="password"
                     placeholder="••••••••"
                     value={password}
-                    error={!!errors.password}
                     onChange={(e) => {
                       setPassword(e.target.value);
-                      if (errors.password) {
-                        setErrors((prev) => ({ ...prev, password: undefined }));
-                      }
+                      clearFieldError("password");
                     }}
                   />
-                  {errors.password && (
-                    <p className="text-xs text-destructive">
-                      {errors.password}
-                    </p>
-                  )}
-                </div>
+                </FormField>
 
                 <Button type="submit" className="w-full">
                   Sign In

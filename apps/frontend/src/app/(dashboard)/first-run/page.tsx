@@ -6,16 +6,20 @@ import Link from "next/link";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { FormAlert, FormField, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
+import axios from "axios";
 import { lookupSessionByCode } from "@/services/testing.service";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   Building03Icon,
-  AlertCircleIcon,
   Ticket01Icon,
   Loading03Icon,
 } from "@hugeicons/core-free-icons";
+
+/** Lookup refusals that are about the code itself (unknown, used up, gone). */
+const CODE_ERROR_STATUSES = [404, 409, 410];
 
 export default function FirstRunScreen6Page() {
   const router = useRouter();
@@ -23,28 +27,49 @@ export default function FirstRunScreen6Page() {
   const [sessionCode, setSessionCode] = React.useState("");
   const [joinError, setJoinError] = React.useState<string | null>(null);
   const [isJoining, setIsJoining] = React.useState(false);
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<"session-code">();
 
   const firstName = user?.name ? user.name.split(" ")[0] : "there";
 
   const handleJoinSession = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = sessionCode.trim();
+    setJoinError(null);
+
+    const showCodeError = (message: string) => {
+      setErrors({ "session-code": message });
+      focusFirstError(["session-code"]);
+    };
+
     if (!code) {
-      setJoinError("Please enter a session code.");
+      showCodeError("Enter a session code.");
       return;
     }
 
-    setJoinError(null);
+    setErrors({});
     setIsJoining(true);
 
     try {
       await lookupSessionByCode(code);
       router.push(`/sessions/${encodeURIComponent(code)}`);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || "Session not found or expired. Check the code and try again.";
-      setJoinError(msg);
+      const server = serverFieldErrors<"session-code">(
+        err,
+        { code: "session-code" },
+        { fallback: "Couldn't join the session.", labels: { code: "Session code" } }
+      );
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status && CODE_ERROR_STATUSES.includes(status)) {
+        showCodeError(
+          server.formError ??
+            "Session not found or expired. Check the code and try again."
+        );
+      } else {
+        setErrors(server.fieldErrors);
+        setJoinError(server.formError);
+        focusFirstError(["session-code"]);
+      }
     } finally {
       setIsJoining(false);
     }
@@ -106,28 +131,25 @@ export default function FirstRunScreen6Page() {
           </div>
 
           <form onSubmit={handleJoinSession} className="space-y-3 pt-4 mt-auto" noValidate>
-            {joinError && (
-              <Alert variant="destructive" className="py-2">
-                <HugeIcon icon={AlertCircleIcon} size={16} className="items-center" />  
-                <AlertDescription className="text-xs">{joinError}</AlertDescription>
-              </Alert>
-            )}
+            <FormAlert message={joinError} className="py-2" />
 
-            <div className="space-y-1.5">
-              <Label htmlFor="session-code" className="text-xs font-medium text-foreground">
-                Session code
-              </Label>
+            <FormField
+              id="session-code"
+              label="Session code"
+              error={errors["session-code"]}
+              labelClassName="text-xs font-medium text-foreground"
+            >
               <Input
-                id="session-code"
+                {...fieldControlProps("session-code", errors["session-code"])}
                 placeholder="e.g. CYC-4821"
                 value={sessionCode}
                 onChange={(e) => {
                   setSessionCode(e.target.value.toUpperCase());
-                  if (joinError) setJoinError(null);
+                  clearFieldError("session-code");
                 }}
                 className="h-8 text-sm font-mono uppercase"
               />
-            </div>
+            </FormField>
 
             <Button
               type="submit"

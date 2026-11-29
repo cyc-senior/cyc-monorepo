@@ -5,12 +5,27 @@ import { useRouter } from "next/navigation";
 import { useWorkspace } from "@/contexts/workspace-context";
 import { createProject } from "@/services/project.service";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { FormAlert, FormField, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
-  AlertCircleIcon,
   Tick02Icon,
   Loading03Icon,
 } from "@hugeicons/core-free-icons";
+
+/** Fields (their control ids), in page order. */
+const FIELD_ORDER = ["project-name", "client-or-product", "project-description"] as const;
+
+type ProjectField = (typeof FIELD_ORDER)[number];
+
+/** API property → the field that shows its error. */
+const SERVER_FIELDS: Record<string, ProjectField> = {
+  name: "project-name",
+  clientOrProduct: "client-or-product",
+  description: "project-description",
+};
 
 export default function CreateProjectPage() {
   const router = useRouter();
@@ -20,10 +35,8 @@ export default function CreateProjectPage() {
   const [clientOrProduct, setClientOrProduct] = useState("");
   const [description, setDescription] = useState("");
 
-  const [errors, setErrors] = useState<{
-    name?: string;
-    clientOrProduct?: string;
-  }>({});
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<ProjectField>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
@@ -65,28 +78,28 @@ export default function CreateProjectPage() {
     const trimmedName = name.trim();
     const trimmedClient = clientOrProduct.trim();
 
-    const newErrors: { name?: string; clientOrProduct?: string } = {};
+    const newErrors: FieldErrors<ProjectField> = {};
     if (!trimmedName) {
-      newErrors.name = "Please enter a project name.";
+      newErrors["project-name"] = "Please enter a project name.";
     }
     if (!trimmedClient) {
-      newErrors.clientOrProduct = "Please enter a client or product name.";
+      newErrors["client-or-product"] = "Please enter a client or product name.";
     }
 
+    setErrors(newErrors);
+    setSubmitError("");
     if (Object.keys(newErrors).length > 0) {
-      setErrors(newErrors);
+      focusFirstError([...FIELD_ORDER]);
       return;
     }
 
-    setErrors({});
-    setSubmitError("");
+    if (!currentWorkspace?.id) {
+      setSubmitError("No active workspace selected.");
+      return;
+    }
     setIsSubmitting(true);
 
     try {
-      if (!currentWorkspace?.id) {
-        throw new Error("No active workspace selected.");
-      }
-
       const created = await createProject(currentWorkspace.id, {
         name: trimmedName,
         clientOrProduct: trimmedClient,
@@ -98,9 +111,13 @@ export default function CreateProjectPage() {
       router.push(`/projects/${created.id}/setup/intent`);
     } catch (err: unknown) {
       console.error("Failed to create project:", err);
-      setSubmitError(
-        err instanceof Error ? err.message : "Failed to create project. Please try again."
-      );
+      const server = serverFieldErrors(err, SERVER_FIELDS, {
+        fallback: "Couldn't create the project.",
+        labels: { name: "Project name", clientOrProduct: "Client or product" },
+      });
+      setErrors(server.fieldErrors);
+      setSubmitError(server.formError ?? "");
+      focusFirstError([...FIELD_ORDER]);
     } finally {
       setIsSubmitting(false);
     }
@@ -142,12 +159,7 @@ export default function CreateProjectPage() {
 
           {/* Form */}
           <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-8 w-full">
-            {submitError && (
-              <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2">
-                <HugeIcon icon={AlertCircleIcon} size={16} className="shrink-0" />
-                <span>{submitError}</span>
-              </div>
-            )}
+            <FormAlert message={submitError} />
 
             {/* 3. Columns: Left Column (Form) + Right Column (AI input checklist) */}
             <div className="flex flex-col lg:flex-row gap-8 items-start w-full">
@@ -162,86 +174,73 @@ export default function CreateProjectPage() {
                   </h2>
 
                   {/* Field 1: Project name */}
-                  <div className="flex flex-col gap-2 w-full">
-                    <label
-                      htmlFor="project-name"
-                      className="text-sm font-medium leading-5 text-foreground cursor-pointer"
-                    >
-                      Project name <span className="text-destructive">*</span>
-                    </label>
-                    <input
-                      id="project-name"
+                  <FormField
+                    id="project-name"
+                    label="Project name"
+                    required
+                    error={errors["project-name"]}
+                    className="space-y-2 w-full"
+                    labelClassName="leading-5 text-foreground cursor-pointer"
+                  >
+                    <Input
+                      {...fieldControlProps("project-name", errors["project-name"])}
+                      aria-required
                       type="text"
                       placeholder="KMUTT Library room booking"
                       value={name}
                       autoFocus
                       onChange={(e) => {
                         setName(e.target.value);
-                        if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }));
+                        clearFieldError("project-name");
                       }}
-                      className={`h-8 w-full rounded-[10px] border ${
-                        errors.name ? "border-destructive ring-1 ring-destructive" : "border-border"
-                      } bg-background px-2.5 py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring transition-colors`}
+                      className="border-border bg-background text-foreground"
                     />
-                    {errors.name && (
-                      <p role="alert" className="text-xs text-destructive flex items-center gap-1 mt-0.5">
-                        <HugeIcon icon={AlertCircleIcon} size={14} className="shrink-0" />
-                        <span>{errors.name}</span>
-                      </p>
-                    )}
-                  </div>
+                  </FormField>
 
                   {/* Field 2: Client or product */}
-                  <div className="flex flex-col gap-2 w-full">
-                    <label
-                      htmlFor="client-or-product"
-                      className="text-sm font-medium leading-5 text-foreground cursor-pointer"
-                    >
-                      Client or product <span className="text-destructive">*</span>
-                    </label>
-                    <input
-                      id="client-or-product"
+                  <FormField
+                    id="client-or-product"
+                    label="Client or product"
+                    required
+                    error={errors["client-or-product"]}
+                    className="space-y-2 w-full"
+                    labelClassName="leading-5 text-foreground cursor-pointer"
+                  >
+                    <Input
+                      {...fieldControlProps("client-or-product", errors["client-or-product"])}
+                      aria-required
                       type="text"
                       placeholder="KMUTT Library"
                       value={clientOrProduct}
                       onChange={(e) => {
                         setClientOrProduct(e.target.value);
-                        if (errors.clientOrProduct) {
-                          setErrors((prev) => ({ ...prev, clientOrProduct: undefined }));
-                        }
+                        clearFieldError("client-or-product");
                       }}
-                      className={`h-8 w-full rounded-[10px] border ${
-                        errors.clientOrProduct
-                          ? "border-destructive ring-1 ring-destructive"
-                          : "border-border"
-                      } bg-background px-2.5 py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring transition-colors`}
+                      className="border-border bg-background text-foreground"
                     />
-                    {errors.clientOrProduct && (
-                      <p role="alert" className="text-xs text-destructive flex items-center gap-1 mt-0.5">
-                        <HugeIcon icon={AlertCircleIcon} size={14} className="shrink-0" />
-                        <span>{errors.clientOrProduct}</span>
-                      </p>
-                    )}
-                  </div>
+                  </FormField>
 
                   {/* Field 3: Description */}
-                  <div className="flex flex-col gap-2 w-full">
-                    <label
-                      htmlFor="project-description"
-                      className="text-sm font-medium leading-5 text-foreground cursor-pointer"
-                    >
-                      Description
-                    </label>
+                  <FormField
+                    id="project-description"
+                    label="Description"
+                    error={errors["project-description"]}
+                    className="space-y-2 w-full"
+                    labelClassName="leading-5 text-foreground cursor-pointer"
+                  >
                     <Textarea
                       ref={textareaRef}
-                      id="project-description"
+                      {...fieldControlProps("project-description", errors["project-description"])}
                       placeholder="Help students book a group study room on the library website without checking every room."
                       value={description}
-                      onChange={(e) => setDescription(e.target.value)}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        clearFieldError("project-description");
+                      }}
                       style={{ maxHeight: `${maxTextareaHeight}px` }}
                       className="h-16 min-h-[64px] w-full rounded-[10px] border-border bg-background px-2.5 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring transition-colors resize-none"
                     />
-                  </div>
+                  </FormField>
                 </div>
               </div>
 

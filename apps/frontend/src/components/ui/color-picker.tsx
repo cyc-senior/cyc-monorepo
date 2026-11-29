@@ -66,13 +66,15 @@ interface ColorPickerProps {
   value: string;
   onChange: (hex: string) => void;
   className?: string;
+  /** Marks the picker invalid; show the message next to it. */
+  error?: boolean;
 }
 
 /**
  * Inline colour picker: a saturation/brightness area and a hue slider. Drag
  * with the pointer, or focus a control and use the arrow keys (Shift = 10x).
  */
-export function ColorPicker({ value, onChange, className }: ColorPickerProps) {
+export function ColorPicker({ value, onChange, className, error }: ColorPickerProps) {
   const [hsv, setHsv] = React.useState<Hsv>(() =>
     hexToHsv(HEX_PATTERN.test(value) ? value : "#1A73E8")
   );
@@ -125,10 +127,17 @@ export function ColorPicker({ value, onChange, className }: ColorPickerProps) {
   const current = hsvToHex(hsv);
 
   return (
-    <div className={cn("flex flex-col gap-4", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-4",
+        className,
+        error && "rounded-[12px] ring-2 ring-destructive ring-offset-4 ring-offset-background"
+      )}
+    >
       <div
         role="slider"
         tabIndex={0}
+        aria-invalid={error || undefined}
         aria-label="Saturation and brightness"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -156,6 +165,7 @@ export function ColorPicker({ value, onChange, className }: ColorPickerProps) {
       <div
         role="slider"
         tabIndex={0}
+        aria-invalid={error || undefined}
         aria-label="Hue"
         aria-valuemin={0}
         aria-valuemax={360}

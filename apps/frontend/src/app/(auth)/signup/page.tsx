@@ -7,6 +7,8 @@ import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldError, FormField, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
 import {
   Card,
   CardContent,
@@ -25,6 +27,11 @@ import {
 } from "@hugeicons/core-free-icons";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Control ids, in page order (the code field belongs to the second step). */
+const FIELD_ORDER = ["fullName", "signup-email", "signup-password", "signup-otp"] as const;
+
+type SignUpField = (typeof FIELD_ORDER)[number];
 
 function GoogleIcon() {
   return (
@@ -65,39 +72,31 @@ function SignUpContent() {
   // Step state: "form" | "verify"
   const [step, setStep] = React.useState<"form" | "verify">("form");
   const [otp, setOtp] = React.useState("");
-  const [otpError, setOtpError] = React.useState<string | null>(null);
-
   // Form errors
-  const [errors, setErrors] = React.useState<{
-    fullName?: string;
-    email?: string;
-    password?: string;
-  }>({});
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<SignUpField>();
 
   const validateForm = () => {
-    const newErrors: {
-      fullName?: string;
-      email?: string;
-      password?: string;
-    } = {};
+    const newErrors: FieldErrors<SignUpField> = {};
 
     if (!fullName.trim()) {
       newErrors.fullName = "Full name is required";
     }
 
     if (!email.trim()) {
-      newErrors.email = "Email is required";
+      newErrors["signup-email"] = "Email is required";
     } else if (!EMAIL_REGEX.test(email.trim())) {
-      newErrors.email = "Please enter a valid email (e.g. you@company.com)";
+      newErrors["signup-email"] = "Please enter a valid email (e.g. you@company.com)";
     }
 
     if (!password) {
-      newErrors.password = "Password is required";
+      newErrors["signup-password"] = "Password is required";
     } else if (password.length < 8) {
-      newErrors.password = "Password must be at least 8 characters";
+      newErrors["signup-password"] = "Password must be at least 8 characters";
     }
 
     setErrors(newErrors);
+    focusFirstError([...FIELD_ORDER]);
     return Object.keys(newErrors).length === 0;
   };
 
@@ -113,17 +112,18 @@ function SignUpContent() {
   const handleVerifyOtp = (e: React.FormEvent) => {
     e.preventDefault();
     if (otp.length < 6) {
-      setOtpError("Please enter the complete 6-digit code");
+      setErrors({ "signup-otp": "Please enter the complete 6-digit code" });
+      focusFirstError(["signup-otp"]);
       return;
     }
-    setOtpError(null);
+    setErrors({});
     // Dummy api verification
     console.log("Verifying OTP:", otp, "for email:", email, "sessionCode:", sessionCode);
   };
 
   const handleResendOtp = () => {
     setOtp("");
-    setOtpError(null);
+    setErrors({});
     console.log("Resending OTP code to:", email);
   };
 
@@ -157,68 +157,62 @@ function SignUpContent() {
             <CardContent className="space-y-4">
               <form onSubmit={handleCreateAccount} className="space-y-4" noValidate>
                 {/* Full Name */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="fullName">
-                    Full name <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="fullName"
+                  label="Full name"
+                  required
+                  error={errors.fullName}
+                >
                   <Input
-                    id="fullName"
+                    {...fieldControlProps("fullName", errors.fullName)}
+                    aria-required
                     placeholder="Your name"
                     value={fullName}
-                    error={!!errors.fullName}
                     onChange={(e) => {
                       setFullName(e.target.value);
-                      if (errors.fullName) {
-                        setErrors((prev) => ({ ...prev, fullName: undefined }));
-                      }
+                      clearFieldError("fullName");
                     }}
                   />
-                  {errors.fullName && (
-                    <p className="text-xs text-destructive">{errors.fullName}</p>
-                  )}
-                </div>
+                </FormField>
 
                 {/* Email */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="signup-email">
-                    Email <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="signup-email"
+                  label="Email"
+                  required
+                  error={errors["signup-email"]}
+                >
                   <Input
-                    id="signup-email"
+                    {...fieldControlProps("signup-email", errors["signup-email"])}
+                    aria-required
                     type="email"
                     placeholder="you@company.com"
                     value={email}
-                    error={!!errors.email}
                     onChange={(e) => {
                       setEmail(e.target.value);
-                      if (errors.email) {
-                        setErrors((prev) => ({ ...prev, email: undefined }));
-                      }
+                      clearFieldError("signup-email");
                     }}
                   />
-                  {errors.email && (
-                    <p className="text-xs text-destructive">{errors.email}</p>
-                  )}
-                </div>
+                </FormField>
 
                 {/* Password with Eye Icon */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="signup-password">
-                    Password <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="signup-password"
+                  label="Password"
+                  required
+                  error={errors["signup-password"]}
+                >
                   <div className="relative">
                     <Input
-                      id="signup-password"
+                      {...fieldControlProps("signup-password", errors["signup-password"])}
+                      aria-required
                       type={showPassword ? "text" : "password"}
                       placeholder="At least 8 characters"
                       value={password}
-                      error={!!errors.password}
                       className="pr-10"
                       onChange={(e) => {
                         setPassword(e.target.value);
-                        if (errors.password) {
-                          setErrors((prev) => ({ ...prev, password: undefined }));
-                        }
+                        clearFieldError("signup-password");
                       }}
                     />
                     <button
@@ -234,12 +228,7 @@ function SignUpContent() {
                       )}
                     </button>
                   </div>
-                  {errors.password && (
-                    <p className="text-xs text-destructive">
-                      {errors.password}
-                    </p>
-                  )}
-                </div>
+                </FormField>
 
                 {/* Create account button */}
                 <Button type="submit" className="w-full cursor-pointer">
@@ -315,18 +304,25 @@ function SignUpContent() {
             <CardContent className="space-y-6">
               <form onSubmit={handleVerifyOtp} className="space-y-6" noValidate>
                 <div className="space-y-2">
-                  <Label className="text-center block text-xs text-muted-foreground">
+                  <Label
+                    htmlFor="signup-otp"
+                    className="text-center block text-xs text-muted-foreground"
+                  >
                     Enter 6-digit verification code
                   </Label>
                   <InputOTP
+                    id="signup-otp"
                     maxLength={6}
                     value={otp}
                     onChange={(val) => {
                       setOtp(val);
-                      if (otpError) setOtpError(null);
+                      clearFieldError("signup-otp");
                     }}
                     containerClassName="justify-center"
-                    aria-invalid={!!otpError}
+                    aria-invalid={Boolean(errors["signup-otp"])}
+                    aria-describedby={
+                      errors["signup-otp"] ? "signup-otp-error" : undefined
+                    }
                   >
                     <InputOTPGroup>
                       <InputOTPSlot index={0} />
@@ -337,9 +333,11 @@ function SignUpContent() {
                       <InputOTPSlot index={5} />
                     </InputOTPGroup>
                   </InputOTP>
-                  {otpError && (
-                    <p className="text-xs text-destructive text-center">{otpError}</p>
-                  )}
+                  <FieldError
+                    id="signup-otp"
+                    error={errors["signup-otp"]}
+                    className="text-center"
+                  />
                 </div>
 
                 <div className="space-y-2.5">

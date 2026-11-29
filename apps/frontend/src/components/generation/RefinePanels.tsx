@@ -3,6 +3,7 @@
 import * as React from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
+import { FieldError } from "@/components/ui/form-field";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import {
@@ -219,12 +220,22 @@ export function ChatPanel({
   onTogglePick: () => void;
   onFocusPin?: (pinId: string) => void;
   onRemovePin?: (pinId: string) => void;
-  onSend: (text: string) => Promise<boolean>;
+  /** Resolves true once sent, or with a message about the text typed. */
+  onSend: (text: string) => Promise<boolean | string>;
   sending: boolean;
   disabled: boolean;
   onAction?: (actionId: string) => void;
 }) {
   const [draft, setDraft] = React.useState("");
+  const draftId = React.useId();
+  // Kept with the pin count it was said for: adding or removing a comment
+  // changes what would be sent, so the message no longer applies.
+  const [draftError, setDraftError] = React.useState<{
+    message: string;
+    pinCount: number;
+  } | null>(null);
+  const error =
+    draftError?.pinCount === pins.length ? draftError.message : undefined;
   const listRef = React.useRef<HTMLDivElement>(null);
   const isA = label === "A";
 
@@ -236,8 +247,23 @@ export function ChatPanel({
 
   const send = async () => {
     const text = draft.trim();
-    if ((!text && pins.length === 0) || sending || disabled) return;
-    if (await onSend(text)) setDraft("");
+    if (sending || disabled) return;
+    if (!text && pins.length === 0) {
+      setDraftError({
+        message: "Type a change or add a comment on the design first.",
+        pinCount: 0,
+      });
+      document.getElementById(draftId)?.focus();
+      return;
+    }
+    setDraftError(null);
+    const result = await onSend(text);
+    if (result === true) {
+      setDraft("");
+    } else if (typeof result === "string") {
+      setDraftError({ message: result, pinCount: pins.length });
+      document.getElementById(draftId)?.focus();
+    }
   };
 
   return (
@@ -310,7 +336,12 @@ export function ChatPanel({
               Refining Design {label}
             </p>
           </div>
-          <div className="flex flex-col gap-1.5 rounded-[10px] border border-border bg-background px-2.5 py-2">
+          <div
+            className={cn(
+              "flex flex-col gap-1.5 rounded-[10px] border border-border bg-background px-2.5 py-2",
+              error && "border-destructive"
+            )}
+          >
             {pins.length > 0 && (
               <div className="mb-1 flex max-h-40 flex-col gap-1 overflow-y-auto border-b border-border/60 pb-1.5">
                 <span className="text-[11px] font-medium text-muted-foreground">
@@ -352,8 +383,14 @@ export function ChatPanel({
               </div>
             )}
             <textarea
+              id={draftId}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? `${draftId}-error` : undefined}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setDraftError(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -373,6 +410,7 @@ export function ChatPanel({
             />
           </div>
         </div>
+        <FieldError id={draftId} error={error} />
         <div className="flex items-center justify-between">
           <Button
             type="button"
@@ -390,7 +428,7 @@ export function ChatPanel({
             type="button"
             size={pins.length > 0 ? "sm" : "icon"}
             onClick={() => void send()}
-            disabled={(!draft.trim() && pins.length === 0) || sending || disabled}
+            disabled={sending || disabled}
             aria-label={pins.length > 0 ? `Send ${pins.length} comment${pins.length === 1 ? "" : "s"}` : "Send"}
             className={cn(
               "h-8 rounded-[10px] bg-primary-subtle text-primary-text hover:bg-primary-subtle/80",

@@ -14,6 +14,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import axios from "axios";
+import {
+  FieldError,
+  FormAlert,
+  FormField,
+  fieldControlProps,
+} from "@/components/ui/form-field";
+import { useFieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import { useAuth } from "@/contexts/auth-context";
 import {
   PROFILE_PHOTO_MAX_BYTES,
@@ -21,6 +29,17 @@ import {
   updateMe,
   uploadMyPicture,
 } from "@/services/user.service";
+
+/** Fields (their control ids), in page order. */
+const FIELD_ORDER = ["account-photo", "account-full-name"] as const;
+
+type AccountField = (typeof FIELD_ORDER)[number];
+
+/** API property → the field that shows its error. */
+const SERVER_FIELDS: Record<string, AccountField> = {
+  image: "account-photo",
+  name: "account-full-name",
+};
 
 interface AccountSettingsDialogProps {
   open: boolean;
@@ -42,7 +61,9 @@ function AccountSettingsContent({
   /** The current photo was removed (applied on save). */
   const [photoRemoved, setPhotoRemoved] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const { errors, setErrors, setFieldError, clearFieldError, focusFirstError } =
+    useFieldErrors<AccountField>();
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Release the preview's object URL when it is replaced or the dialog closes.
@@ -55,14 +76,14 @@ function AccountSettingsContent({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!PROFILE_PHOTO_TYPES.includes(file.type)) {
-      setError("Choose a PNG or JPG image.");
+      setFieldError("account-photo", "Choose a PNG or JPG image.");
       return;
     }
     if (file.size > PROFILE_PHOTO_MAX_BYTES) {
-      setError("The photo must be 1 MB or smaller.");
+      setFieldError("account-photo", "The photo must be 1 MB or smaller.");
       return;
     }
-    setError(null);
+    clearFieldError("account-photo");
     setPhotoFile(file);
     setPhotoRemoved(false);
     setAvatarPreview(URL.createObjectURL(file));
@@ -72,6 +93,7 @@ function AccountSettingsContent({
     setAvatarPreview(null);
     setPhotoFile(null);
     setPhotoRemoved(true);
+    clearFieldError("account-photo");
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -81,17 +103,21 @@ function AccountSettingsContent({
   const nameChanged = trimmedName !== (user?.name ?? "");
 
   const handleSave = async () => {
+    setFormError(null);
     if (nameChanged && !trimmedName) {
-      setError("Enter your name.");
+      setFieldError("account-full-name", "Enter your name.");
+      focusFirstError(["account-full-name"]);
       return;
     }
     setIsSaving(true);
-    setError(null);
+    setErrors({});
+    let uploading = false;
     try {
       if (nameChanged) {
         await updateMe({ name: trimmedName });
       }
       if (photoFile) {
+        uploading = true;
         await uploadMyPicture(photoFile);
       } else if (photoRemoved && user?.image) {
         await updateMe({ image: null });
@@ -99,13 +125,29 @@ function AccountSettingsContent({
       await refreshUser();
       onOpenChange(false);
     } catch (err: unknown) {
-      const message = axios.isAxiosError<{ message?: string | string[] }>(err)
-        ? err.response?.data?.message
-        : undefined;
-      setError(
-        (Array.isArray(message) ? message[0] : message) ||
-          "Couldn't save your profile. Try again."
-      );
+      const fallback = "Couldn't save your profile.";
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const server = serverFieldErrors(err, SERVER_FIELDS, {
+        fallback,
+        labels: { name: "Full name", image: "Photo" },
+      });
+      // The upload's refusals (type, size) are all about the chosen file.
+      if (uploading && (status === 400 || status === 413)) {
+        const message = axios.isAxiosError<{ message?: string | string[] }>(err)
+          ? err.response?.data?.message
+          : undefined;
+        setFieldError(
+          "account-photo",
+          status === 413
+            ? "The photo must be 1 MB or smaller."
+            : (Array.isArray(message) ? message[0] : message) ||
+                "Choose a PNG or JPG image."
+        );
+      } else {
+        setErrors(server.fieldErrors);
+        setFormError(server.formError);
+      }
+      focusFirstError([...FIELD_ORDER]);
     } finally {
       setIsSaving(false);
     }
@@ -127,6 +169,8 @@ function AccountSettingsContent({
           Manage your profile and how you sign in.
         </DialogDescription>
       </DialogHeader>
+
+      <FormAlert message={formError} />
 
       <div className="space-y-6 py-2">
         {/* Profile photo */}
@@ -152,9 +196,14 @@ function AccountSettingsContent({
                   onChange={handlePhotoSelect}
                 />
                 <Button
+                  id="account-photo"
                   type="button"
                   variant="outline"
                   size="sm"
+                  aria-describedby={
+                    errors["account-photo"] ? "account-photo-error" : undefined
+                  }
+                  className={errors["account-photo"] ? "border-destructive" : undefined}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   Change photo
@@ -174,22 +223,34 @@ function AccountSettingsContent({
               <p className="text-xs text-muted-foreground">
                 JPG or PNG, up to 1 MB
               </p>
+              {/* Announced at once: it appears on picking a file, not on Save. */}
+              <div role="alert">
+                <FieldError id="account-photo" error={errors["account-photo"]} />
+              </div>
             </div>
           </div>
         </div>
 
         {/* Full name */}
-        <div className="space-y-2">
-          <Label htmlFor="account-full-name" className="text-sm font-medium">
-            Full name <span className="text-destructive">*</span>
-          </Label>
+        <FormField
+          id="account-full-name"
+          label="Full name"
+          required
+          error={errors["account-full-name"]}
+          className="space-y-2"
+          labelClassName="text-sm font-medium"
+        >
           <Input
-            id="account-full-name"
+            {...fieldControlProps("account-full-name", errors["account-full-name"])}
+            aria-required
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              clearFieldError("account-full-name");
+            }}
             placeholder="e.g. Pannawit Wantae"
           />
-        </div>
+        </FormField>
 
         {/* Sign-in methods */}
         <div className="space-y-2">
@@ -227,12 +288,6 @@ function AccountSettingsContent({
           </div>
         </div>
       </div>
-
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
 
       <DialogFooter className="gap-2 sm:gap-0">
         <Button

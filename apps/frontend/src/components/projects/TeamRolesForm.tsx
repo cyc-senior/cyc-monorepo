@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -30,11 +29,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { FormAlert, FormField, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   ArrowLeft02Icon,
   CheckmarkCircle02Icon,
-  AlertCircleIcon,
   UserAdd01Icon,
   Delete02Icon,
   InformationCircleIcon,
@@ -50,6 +51,17 @@ import {
 import { useAuth } from "@/contexts/auth-context";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Invite fields (their control ids), in page order. */
+const INVITE_FIELD_ORDER = ["invite-email", "invite-role"] as const;
+
+type InviteField = (typeof INVITE_FIELD_ORDER)[number];
+
+/** API property → the field that shows its error. */
+const SERVER_FIELDS: Record<string, InviteField> = {
+  email: "invite-email",
+  role: "invite-role",
+};
 
 export interface TeamRolesFormProps {
   projectId: string;
@@ -74,7 +86,10 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
   // Invite form state
   const [inviteEmail, setInviteEmail] = React.useState("");
   const [inviteRole, setInviteRole] = React.useState<ProjectRole>("DEVELOPER");
+  /** A failed invitation that belongs to neither field. */
   const [inviteError, setInviteError] = React.useState<string | null>(null);
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<InviteField>();
   const [isInviting, setIsInviting] = React.useState(false);
   const [inviteSuccess, setInviteSuccess] = React.useState(false);
 
@@ -99,9 +114,20 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
     e.preventDefault();
     const trimmedEmail = inviteEmail.trim().toLowerCase();
 
+    setInviteError(null);
+
+    const showEmailError = (message: string) => {
+      setErrors({ "invite-email": message });
+      focusFirstError(["invite-email"]);
+    };
+
     // State 13B: Email invalid check
-    if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
-      setInviteError("Please enter a valid email address.");
+    if (!trimmedEmail) {
+      showEmailError("Enter an email address.");
+      return;
+    }
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      showEmailError("Enter a valid email address.");
       return;
     }
 
@@ -110,11 +136,11 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
       (m) => m.user?.email?.toLowerCase() === trimmedEmail
     );
     if (existing) {
-      setInviteError("This person is already a member of this project.");
+      showEmailError("This person is already a member of this project.");
       return;
     }
 
-    setInviteError(null);
+    setErrors({});
     setIsInviting(true);
 
     try {
@@ -128,16 +154,19 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
         response?: { status?: number; data?: { message?: string } };
       };
       if (axiosErr?.response?.status === 409) {
-        setInviteError("This person is already a member of this project.");
+        showEmailError("This person is already a member of this project.");
       } else if (axiosErr?.response?.status === 404) {
-        setInviteError(
+        showEmailError(
           axiosErr.response.data?.message ||
-            "User is not a member of this workspace. Add them to the workspace first."
+            "This person is not in the workspace. Add them to the workspace first."
         );
       } else {
-        setInviteError(
-          axiosErr?.response?.data?.message || "Failed to add member to project."
-        );
+        const server = serverFieldErrors(err, SERVER_FIELDS, {
+          fallback: "Couldn't add the member.",
+        });
+        setErrors(server.fieldErrors);
+        setInviteError(server.formError);
+        focusFirstError([...INVITE_FIELD_ORDER]);
       }
     } finally {
       setIsInviting(false);
@@ -187,12 +216,7 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
         </CardHeader>
         <CardContent>
           <form onSubmit={handleInvite} className="space-y-4" noValidate>
-            {inviteError && (
-              <Alert variant="destructive">
-                <HugeIcon icon={AlertCircleIcon} size={16} />
-                <AlertDescription>{inviteError}</AlertDescription>
-              </Alert>
-            )}
+            <FormAlert message={inviteError} />
 
             {inviteSuccess && (
               <Alert className="border-emerald-500/50 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/20">
@@ -203,32 +227,41 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
               </Alert>
             )}
 
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="flex-1 space-y-1.5">
-                <Label htmlFor="invite-email" className="sr-only">
-                  Email
-                </Label>
+            <div className="flex flex-col sm:flex-row sm:items-start gap-3">
+              <FormField
+                id="invite-email"
+                label="Email"
+                error={errors["invite-email"]}
+                className="flex-1"
+                labelClassName="sr-only"
+              >
                 <Input
-                  id="invite-email"
+                  {...fieldControlProps("invite-email", errors["invite-email"])}
                   type="email"
                   placeholder="teammate@company.com"
                   value={inviteEmail}
                   onChange={(e) => {
                     setInviteEmail(e.target.value);
-                    if (inviteError) setInviteError(null);
+                    clearFieldError("invite-email");
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="w-full sm:w-48 space-y-1.5">
-                <Label htmlFor="invite-role" className="sr-only">
-                  Role
-                </Label>
+              <FormField
+                id="invite-role"
+                label="Role"
+                error={errors["invite-role"]}
+                className="w-full sm:w-48"
+                labelClassName="sr-only"
+              >
                 <Select
                   value={inviteRole}
-                  onValueChange={(val: string) => setInviteRole(val as ProjectRole)}
+                  onValueChange={(val: string) => {
+                    setInviteRole(val as ProjectRole);
+                    clearFieldError("invite-role");
+                  }}
                 >
-                  <SelectTrigger id="invite-role">
+                  <SelectTrigger {...fieldControlProps("invite-role", errors["invite-role"])}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -238,7 +271,7 @@ export function TeamRolesForm({ projectId, mode, onFinish, backHref }: TeamRoles
                     <SelectItem value="CLIENT">Client</SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
+              </FormField>
 
               <Button
                 type="submit"

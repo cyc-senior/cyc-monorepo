@@ -236,7 +236,10 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         >
           <DashboardHeaderWrapper onToggleSidebar={toggleSidebar} />
         </Suspense>
-        <main className="flex-1 overflow-y-auto w-full">
+        {/* relative: absolutely positioned helpers (hidden selects, sr-only
+            inputs) stay inside this scroller, so jumping to a field never
+            scrolls the whole shell. */}
+        <main className="relative flex-1 overflow-y-auto w-full">
           <Suspense
             fallback={
               <div className="w-full flex justify-center py-24">

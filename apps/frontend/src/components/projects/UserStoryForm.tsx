@@ -8,7 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  FieldError,
+  FormAlert,
+  FormField,
+  fieldControlProps,
+} from "@/components/ui/form-field";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import {
   Select,
   SelectContent,
@@ -19,7 +26,6 @@ import {
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   Tick01Icon,
-  Alert02Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Add01Icon,
@@ -40,6 +46,29 @@ interface UserStoryFormProps {
   /** The story being edited (`/stories/{storyId}`), or null for a new one. */
   storyId: string | null;
 }
+
+/** Fields that can show an error (their control ids), in page order. */
+const FIELD_ORDER = [
+  "story-role",
+  "story-want",
+  "story-benefit",
+  "problem-statement",
+  "success-metric",
+  "story-persona",
+  "devices",
+] as const;
+
+type StoryField = (typeof FIELD_ORDER)[number];
+
+/**
+ * API property → the field that shows its error. `title` and `description` are
+ * composed from several fields, so their errors go to the alert.
+ */
+const SERVER_FIELDS = {
+  problemStatement: "problem-statement",
+  acceptanceCriteria: "success-metric",
+  personaIds: "story-persona",
+} as const satisfies Record<string, StoryField>;
 
 /**
  * Write or edit a user story and its Scope (personas, screens, devices).
@@ -70,7 +99,9 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
   const [intent, setIntent] = React.useState<DesignIntentDetail | null>(null);
 
   const [isSubmitting, setIsSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<StoryField>();
 
   React.useEffect(() => {
     async function loadData() {
@@ -152,12 +183,14 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
   }, [projectId, existingStoryId]);
 
   const toggleDevice = (dev: string) => {
+    clearFieldError("devices");
     setDevices((prev) =>
       prev.includes(dev) ? prev.filter((d) => d !== dev) : [...prev, dev]
     );
   };
 
   const togglePersona = (id: string) => {
+    clearFieldError("story-persona");
     setSelectedPersonaIds((prev) =>
       prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
     );
@@ -178,20 +211,22 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!role.trim() || !want.trim() || !benefit.trim()) {
-      setError("Please fill out the full user story formula (As a... I want to... So that...).");
-      return;
-    }
+    const invalid: FieldErrors<StoryField> = {};
+    if (!role.trim()) invalid["story-role"] = "Enter who the user is.";
+    if (!want.trim()) invalid["story-want"] = "Enter what they want to do.";
+    if (!benefit.trim()) invalid["story-benefit"] = "Enter why they want it.";
     if (!problemStatement.trim()) {
-      setError("Please describe the problem statement.");
-      return;
+      invalid["problem-statement"] = "Describe the problem.";
     }
-    if (devices.length === 0) {
-      setError("Please select at least 1 device in scope (Desktop or Mobile).");
+    if (devices.length === 0) invalid.devices = "Select at least one device.";
+
+    setErrors(invalid);
+    setFormError(null);
+    if (Object.keys(invalid).length > 0) {
+      focusFirstError([...FIELD_ORDER]);
       return;
     }
 
-    setError(null);
     setIsSubmitting(true);
 
     try {
@@ -227,10 +262,13 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
       // Proceed to Screen 16: Review structured prompt
       router.push(`/projects/${projectId}/stories/${storyId}/prompt`);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || "Failed to create user story.";
-      setError(msg);
+      const server = serverFieldErrors<StoryField>(err, SERVER_FIELDS, {
+        fallback: "Couldn't save the story.",
+        labels: { acceptanceCriteria: "Success measure", personaIds: "Persona" },
+      });
+      setErrors(server.fieldErrors);
+      setFormError(server.formError);
+      focusFirstError([...FIELD_ORDER]);
     } finally {
       setIsSubmitting(false);
     }
@@ -260,15 +298,9 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
         </p>
       </div>
 
-      {error && (
-        <Alert variant="destructive">
-          <HugeIcon icon={Alert02Icon} size={16} />
-          <AlertTitle>Validation error</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <FormAlert message={formError} />
 
-      <form onSubmit={handleSubmit} className="space-y-8">
+      <form onSubmit={handleSubmit} noValidate className="space-y-8">
         <div className="flex flex-col lg:flex-row gap-8 items-start">
           {/* Left Column matching Figma Node 815:14274 */}
           <div className="flex-1 space-y-6 w-full">
@@ -279,44 +311,68 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
               </h2>
 
               <div className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="story-role" className="text-sm font-medium text-foreground">
-                    As a… <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="story-role"
+                  label="As a…"
+                  required
+                  error={errors["story-role"]}
+                  className="space-y-2"
+                  labelClassName="text-sm font-medium text-foreground"
+                >
                   <Input
-                    id="story-role"
+                    {...fieldControlProps("story-role", errors["story-role"])}
+                    aria-required
                     placeholder="student planning a group study session"
                     value={role}
-                    onChange={(e) => setRole(e.target.value)}
+                    onChange={(e) => {
+                      setRole(e.target.value);
+                      clearFieldError("story-role");
+                    }}
                     className="rounded-[10px]"
                   />
-                </div>
+                </FormField>
 
-                <div className="space-y-2">
-                  <Label htmlFor="story-want" className="text-sm font-medium text-foreground">
-                    I want to… <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="story-want"
+                  label="I want to…"
+                  required
+                  error={errors["story-want"]}
+                  className="space-y-2"
+                  labelClassName="text-sm font-medium text-foreground"
+                >
                   <Input
-                    id="story-want"
+                    {...fieldControlProps("story-want", errors["story-want"])}
+                    aria-required
                     placeholder="see which rooms are free at the time I need"
                     value={want}
-                    onChange={(e) => setWant(e.target.value)}
+                    onChange={(e) => {
+                      setWant(e.target.value);
+                      clearFieldError("story-want");
+                    }}
                     className="rounded-[10px]"
                   />
-                </div>
+                </FormField>
 
-                <div className="space-y-2">
-                  <Label htmlFor="story-benefit" className="text-sm font-medium text-foreground">
-                    So that… <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="story-benefit"
+                  label="So that…"
+                  required
+                  error={errors["story-benefit"]}
+                  className="space-y-2"
+                  labelClassName="text-sm font-medium text-foreground"
+                >
                   <Input
-                    id="story-benefit"
+                    {...fieldControlProps("story-benefit", errors["story-benefit"])}
+                    aria-required
                     placeholder="I can book one without checking every room"
                     value={benefit}
-                    onChange={(e) => setBenefit(e.target.value)}
+                    onChange={(e) => {
+                      setBenefit(e.target.value);
+                      clearFieldError("story-benefit");
+                    }}
                     className="rounded-[10px]"
                   />
-                </div>
+                </FormField>
               </div>
             </div>
 
@@ -327,32 +383,46 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
               </h2>
 
               <div className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="problem-statement" className="text-sm font-medium text-foreground">
-                    Problem statement <span className="text-destructive">*</span>
-                  </Label>
+                <FormField
+                  id="problem-statement"
+                  label="Problem statement"
+                  required
+                  error={errors["problem-statement"]}
+                  className="space-y-2"
+                  labelClassName="text-sm font-medium text-foreground"
+                >
                   <Textarea
-                    id="problem-statement"
+                    {...fieldControlProps("problem-statement", errors["problem-statement"])}
+                    aria-required
                     rows={3}
                     placeholder="4 in 10 students who start a booking leave before they finish. They open each room one by one to see when it is free, and give up after the third or fourth room."
                     value={problemStatement}
-                    onChange={(e) => setProblemStatement(e.target.value)}
+                    onChange={(e) => {
+                      setProblemStatement(e.target.value);
+                      clearFieldError("problem-statement");
+                    }}
                     className="rounded-[10px]"
                   />
-                </div>
+                </FormField>
 
-                <div className="space-y-2">
-                  <Label htmlFor="success-metric" className="text-sm font-medium text-foreground">
-                    Success measure
-                  </Label>
+                <FormField
+                  id="success-metric"
+                  label="Success measure"
+                  error={errors["success-metric"]}
+                  className="space-y-2"
+                  labelClassName="text-sm font-medium text-foreground"
+                >
                   <Input
-                    id="success-metric"
+                    {...fieldControlProps("success-metric", errors["success-metric"])}
                     placeholder="Book a room for a set time in under 60 seconds without help"
                     value={successMetric}
-                    onChange={(e) => setSuccessMetric(e.target.value)}
+                    onChange={(e) => {
+                      setSuccessMetric(e.target.value);
+                      clearFieldError("success-metric");
+                    }}
                     className="rounded-[10px]"
                   />
-                </div>
+                </FormField>
               </div>
             </div>
 
@@ -365,13 +435,16 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
               {/* Persona section matching Figma Node 815:14303 */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label className="text-sm font-medium text-foreground">
+                  <Label htmlFor="story-persona" className="text-sm font-medium text-foreground">
                     Persona
                   </Label>
                   {selectedPersonaIds.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedPersonaIds([])}
+                      onClick={() => {
+                        setSelectedPersonaIds([]);
+                        clearFieldError("story-persona");
+                      }}
                       className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                     >
                       Clear all
@@ -396,10 +469,14 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                       onValueChange={(val) => {
                         if (val && !selectedPersonaIds.includes(val)) {
                           setSelectedPersonaIds((prev) => [...prev, val]);
+                          clearFieldError("story-persona");
                         }
                       }}
                     >
-                      <SelectTrigger className="w-full h-10 rounded-[10px] text-sm bg-background">
+                      <SelectTrigger
+                        {...fieldControlProps("story-persona", errors["story-persona"])}
+                        className="w-full h-10 rounded-[10px] text-sm bg-background"
+                      >
                         <SelectValue placeholder="Select personas..." />
                       </SelectTrigger>
                       <SelectContent>
@@ -451,6 +528,7 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                     )}
                   </div>
                 )}
+                <FieldError id="story-persona" error={errors["story-persona"]} />
               </div>
 
               {/* Screens in scope section matching Figma Node 815:14308 */}
@@ -516,17 +594,27 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
               {/* Devices in scope section matching Figma Node 815:14315 */}
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-sm font-medium text-foreground">
+                  <span id="devices-label" className="text-sm font-medium leading-none text-foreground">
                     Devices <span className="text-destructive">*</span>
-                  </Label>
+                  </span>
                   <span className="text-xs text-muted-foreground font-normal">
                     (select at least 1)
                   </span>
                 </div>
-                <div className="flex items-center gap-5 pt-1">
+                <div
+                  id="devices"
+                  role="group"
+                  tabIndex={-1}
+                  aria-labelledby="devices-label"
+                  aria-describedby={errors.devices ? "devices-error" : undefined}
+                  className="flex w-fit items-center gap-5 mt-1 rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
                   {/* Desktop Checkbox */}
                   <button
                     type="button"
+                    role="checkbox"
+                    aria-checked={devices.includes("DESKTOP")}
+                    aria-invalid={errors.devices ? true : undefined}
                     onClick={() => toggleDevice("DESKTOP")}
                     className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer select-none"
                   >
@@ -534,6 +622,8 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                       className={`h-4 w-4 rounded border flex items-center justify-center transition-colors ${
                         devices.includes("DESKTOP")
                           ? "bg-[#ecfccb] border-[#9ae600] text-[#497d00]"
+                          : errors.devices
+                          ? "border-destructive bg-card"
                           : "border-border bg-card"
                       }`}
                     >
@@ -547,6 +637,9 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                   {/* Mobile Checkbox */}
                   <button
                     type="button"
+                    role="checkbox"
+                    aria-checked={devices.includes("MOBILE")}
+                    aria-invalid={errors.devices ? true : undefined}
                     onClick={() => toggleDevice("MOBILE")}
                     className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer select-none"
                   >
@@ -554,6 +647,8 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                       className={`h-4 w-4 rounded border flex items-center justify-center transition-colors ${
                         devices.includes("MOBILE")
                           ? "bg-[#ecfccb] border-[#9ae600] text-[#497d00]"
+                          : errors.devices
+                          ? "border-destructive bg-card"
                           : "border-border bg-card"
                       }`}
                     >
@@ -564,6 +659,7 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                     <span>Mobile</span>
                   </button>
                 </div>
+                <FieldError id="devices" error={errors.devices} />
                 <p className="text-xs text-muted-foreground pt-1">
                   AI builds A and B for each device you pick.
                 </p>

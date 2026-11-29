@@ -6,12 +6,25 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  FieldError,
+  FormAlert,
+  FormField,
+  fieldControlProps,
+} from "@/components/ui/form-field";
+import {
+  InviteEmailRows,
+  inviteFailureMessage,
+  inviteRowErrors,
+  useInviteRows,
+} from "@/components/projects/InviteEmailRows";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   Add01Icon,
   Cancel01Icon,
   InformationCircleIcon,
-  AlertCircleIcon,
   CheckmarkCircle02Icon,
   Loading03Icon,
 } from "@hugeicons/core-free-icons";
@@ -23,16 +36,6 @@ import {
 } from "@/services/workspace.service";
 import { useWorkspace } from "@/contexts/workspace-context";
 import axios from "axios";
-
-/** The API's reason an invitation failed, for showing next to its email. */
-function inviteErrorMessage(reason: unknown): string {
-  if (axios.isAxiosError<{ message?: string | string[] }>(reason)) {
-    const message = reason.response?.data?.message;
-    const text = Array.isArray(message) ? message[0] : message;
-    if (text) return text;
-  }
-  return reason instanceof Error ? reason.message : "unknown error";
-}
 
 export interface WorkspaceSettingsDialogProps {
   open: boolean;
@@ -52,8 +55,11 @@ function WorkspaceSettingsContent({
   const { refreshWorkspaces, setWorkspaceAvatar } = useWorkspace();
 
   const [name, setName] = useState(workspace.name || "");
-  const [nameError, setNameError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  /** Said after a save where only some invitations failed. */
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const { errors, setErrors, clearFieldError, focusFirstError } =
+    useFieldErrors<string>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
@@ -65,7 +71,10 @@ function WorkspaceSettingsContent({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Teammate invite emails list
-  const [inviteEmails, setInviteEmails] = useState<string[]>([""]);
+  const invites = useInviteRows("ws-invite");
+
+  /** Field ids in page order, for focusing the first error. */
+  const fieldOrder = ["ws-name", "ws-photo", ...invites.rows.map((row) => row.id)];
 
   const initials = name.trim()
     ? name
@@ -80,12 +89,14 @@ function WorkspaceSettingsContent({
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    clearFieldError("ws-photo");
     setAvatarFile(file);
     const url = URL.createObjectURL(file);
     setAvatarPreview(url);
   };
 
   const handleRemovePhoto = () => {
+    clearFieldError("ws-photo");
     setAvatarFile(null);
     setAvatarPreview(null);
     if (fileInputRef.current) {
@@ -93,32 +104,20 @@ function WorkspaceSettingsContent({
     }
   };
 
-  const handleEmailChange = (index: number, val: string) => {
-    setInviteEmails((prev) => {
-      const copy = [...prev];
-      copy[index] = val;
-      return copy;
-    });
-  };
-
-  const handleAddEmail = () => {
-    setInviteEmails((prev) => [...prev, ""]);
-  };
-
-  const handleRemoveEmail = (index: number) => {
-    setInviteEmails((prev) => prev.filter((_, i) => i !== index));
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      setNameError("Workspace name is required.");
+    const invalid = inviteRowErrors(invites.rows);
+    if (!name.trim()) invalid["ws-name"] = "Workspace name is required.";
+
+    setErrors(invalid);
+    setServerError(null);
+    setSavedNotice(null);
+    if (Object.keys(invalid).length > 0) {
+      focusFirstError(fieldOrder);
       return;
     }
-
-    setNameError(null);
-    setServerError(null);
     setIsSubmitting(true);
+    let uploading = false;
 
     try {
       // 1. Update name if changed
@@ -128,7 +127,9 @@ function WorkspaceSettingsContent({
 
       // 2. Upload avatar if new file selected
       if (avatarFile) {
+        uploading = true;
         await uploadWorkspacePicture(workspace.id, avatarFile);
+        uploading = false;
         // Uploaded: a retry after a failed invitation must not upload again.
         setAvatarFile(null);
         if (avatarPreview) {
@@ -137,32 +138,32 @@ function WorkspaceSettingsContent({
       }
 
       // 3. Send invitations for non-empty emails
-      const validEmails = inviteEmails
-        .map((em) => em.trim())
-        .filter((em) => Boolean(em));
+      const toInvite = invites.rows.filter((row) => row.email.trim());
 
       const results = await Promise.allSettled(
-        validEmails.map((em) =>
-          inviteWorkspaceMember(workspace.id, em, "MEMBER")
+        toInvite.map((row) =>
+          inviteWorkspaceMember(workspace.id, row.email.trim(), "MEMBER")
         )
       );
-      const failed = validEmails
-        .map((email, i) => ({ email, result: results[i] }))
-        .filter(
-          (r): r is { email: string; result: PromiseRejectedResult } =>
-            r.result.status === "rejected"
-        );
+      const failed: typeof toInvite = [];
+      const failures: FieldErrors<string> = {};
+      results.forEach((result, i) => {
+        if (result.status === "rejected") {
+          failed.push(toInvite[i]);
+          failures[toInvite[i].id] = inviteFailureMessage(result.reason);
+        }
+      });
 
       await refreshWorkspaces();
 
       if (failed.length > 0) {
         // Keep the dialog open with only the emails that still need inviting.
-        setInviteEmails(failed.map((f) => f.email));
-        setServerError(
-          `Saved, but ${failed.length === 1 ? "this invitation" : "these invitations"} failed: ${failed
-            .map((f) => `${f.email} (${inviteErrorMessage(f.result.reason)})`)
-            .join(", ")}.`
+        invites.setRows(failed);
+        setErrors(failures);
+        setSavedNotice(
+          "Your changes were saved. Fix or clear the invitations that failed."
         );
+        focusFirstError(failed.map((row) => row.id));
         return;
       }
 
@@ -171,11 +172,27 @@ function WorkspaceSettingsContent({
         onOpenChange(false);
       }, 800);
     } catch (err: unknown) {
-      setServerError(
-        err instanceof Error
-          ? err.message
-          : "Failed to update workspace settings. Please try again."
+      const server = serverFieldErrors<string>(
+        err,
+        { name: "ws-name", file: "ws-photo" },
+        {
+          fallback: uploading
+            ? "Couldn't upload the picture."
+            : "Couldn't save the workspace.",
+          labels: { name: "Workspace name", file: "Picture" },
+        }
       );
+      // The upload's refusals (type, size) are all about the chosen file.
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (uploading && (status === 400 || status === 413)) {
+        setErrors({
+          "ws-photo": server.fieldErrors["ws-photo"] ?? server.formError ?? "",
+        });
+      } else {
+        setErrors(server.fieldErrors);
+        setServerError(server.formError);
+      }
+      focusFirstError(["ws-name", "ws-photo"]);
     } finally {
       setIsSubmitting(false);
     }
@@ -219,10 +236,11 @@ function WorkspaceSettingsContent({
           </button>
         </div>
 
-        {serverError && (
-          <Alert variant="destructive">
-            <HugeIcon icon={AlertCircleIcon} size={16} />
-            <AlertDescription className="text-xs">{serverError}</AlertDescription>
+        <FormAlert message={serverError} />
+        {savedNotice && (
+          <Alert variant="info">
+            <HugeIcon icon={InformationCircleIcon} size={16} />
+            <AlertDescription className="text-xs">{savedNotice}</AlertDescription>
           </Alert>
         )}
 
@@ -241,26 +259,26 @@ function WorkspaceSettingsContent({
         ) : (
           <form onSubmit={handleSave} className="flex flex-col gap-6" noValidate>
             {/* Field 1: Workspace name */}
-            <div className="space-y-2">
-              <Label htmlFor="ws-name" className="text-sm font-medium">
-                Workspace name <span className="text-destructive">*</span>
-              </Label>
+            <FormField
+              id="ws-name"
+              label="Workspace name"
+              required
+              error={errors["ws-name"]}
+              className="space-y-2"
+              labelClassName="text-sm font-medium"
+            >
               <Input
-                id="ws-name"
+                {...fieldControlProps("ws-name", errors["ws-name"])}
+                aria-required
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
-                  if (nameError) setNameError(null);
+                  clearFieldError("ws-name");
                 }}
                 placeholder="e.g. Acme Studio"
-                className={`h-9 text-sm rounded-[10px] ${
-                  nameError ? "border-destructive focus-visible:ring-destructive" : ""
-                }`}
+                className="h-9 text-sm rounded-[10px]"
               />
-              {nameError && (
-                <p className="text-xs text-destructive">{nameError}</p>
-              )}
-            </div>
+            </FormField>
 
             {/* Field 2: Workspace picture (icon) */}
             <div className="space-y-3">
@@ -293,11 +311,15 @@ function WorkspaceSettingsContent({
                       id="ws-photo-upload"
                     />
                     <Button
+                      id="ws-photo"
                       type="button"
                       variant="outline"
                       size="sm"
+                      aria-describedby={errors["ws-photo"] ? "ws-photo-error" : undefined}
                       onClick={() => fileInputRef.current?.click()}
-                      className="h-8 text-xs rounded-[8px] cursor-pointer"
+                      className={`h-8 text-xs rounded-[8px] cursor-pointer ${
+                        errors["ws-photo"] ? "border-destructive" : ""
+                      }`}
                     >
                       Upload photo
                     </Button>
@@ -316,6 +338,7 @@ function WorkspaceSettingsContent({
                   <p className="text-xs text-muted-foreground">
                     PNG or JPG. Without one, we show the first letter of the name.
                   </p>
+                  <FieldError id="ws-photo" error={errors["ws-photo"]} />
                 </div>
               </div>
             </div>
@@ -326,36 +349,26 @@ function WorkspaceSettingsContent({
                 Invite teammates (optional)
               </Label>
 
-              <div className="space-y-2">
-                {inviteEmails.map((email, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <Input
-                      type="email"
-                      placeholder="e.g. teammate@company.com"
-                      value={email}
-                      onChange={(e) => handleEmailChange(idx, e.target.value)}
-                      className="h-8 text-sm rounded-[10px]"
-                    />
-                    {inviteEmails.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleRemoveEmail(idx)}
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive shrink-0 cursor-pointer"
-                      >
-                        <HugeIcon icon={Cancel01Icon} size={16} />
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <InviteEmailRows
+                rows={invites.rows}
+                errors={errors}
+                onChange={(id, email) => {
+                  invites.setEmail(id, email);
+                  clearFieldError(id);
+                }}
+                onRemove={(id) => {
+                  invites.removeRow(id);
+                  clearFieldError(id);
+                }}
+                inputClassName="h-8 text-sm rounded-[10px]"
+                removeClassName="h-8 w-8 text-muted-foreground hover:text-destructive shrink-0 cursor-pointer"
+              />
 
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={handleAddEmail}
+                onClick={invites.addRow}
                 className="gap-1.5 text-xs h-7 rounded-[8px] cursor-pointer"
               >
                 <HugeIcon icon={Add01Icon} size={14} />

@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FieldError, FormAlert, fieldControlProps } from "@/components/ui/form-field";
+import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import {
   Select,
   SelectContent,
@@ -44,6 +47,31 @@ import {
 import { useDraftPrompt } from "@/components/generation/use-draft-prompt";
 import { useStoryBreadcrumbs } from "@/components/layout/use-story-breadcrumbs";
 
+/** The prompt's fields (their control ids), in page order. */
+const FIELD_ORDER = [
+  "prompt-goal",
+  "prompt-problem",
+  "prompt-must-use",
+  "prompt-question",
+  "prompt-a-name",
+  "prompt-a-desc",
+  "prompt-b-name",
+  "prompt-b-desc",
+] as const;
+
+type PromptField = (typeof FIELD_ORDER)[number];
+
+const MISSING_MESSAGES: Record<PromptField, string> = {
+  "prompt-goal": "Add a goal.",
+  "prompt-problem": "Describe the problem.",
+  "prompt-must-use": "List what the designs must use.",
+  "prompt-question": "Add the question testers compare.",
+  "prompt-a-name": "Name Design A.",
+  "prompt-a-desc": "Describe Design A.",
+  "prompt-b-name": "Name Design B.",
+  "prompt-b-desc": "Describe Design B.",
+};
+
 function ReviewStructuredPromptContent() {
   const params = useParams();
   const router = useRouter();
@@ -72,6 +100,10 @@ function ReviewStructuredPromptContent() {
   const [isEditingDiff, setIsEditingDiff] = React.useState(false);
 
   const [isGenerating, setIsGenerating] = React.useState(false);
+  /** A failed save or generation (drafting failures come from the hook). */
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const { errors, setErrors, setFieldError, clearFieldError, focusFirstError } =
+    useFieldErrors<PromptField>();
   /** The round made by an earlier "Approve & generate" whose job did not start. */
   const createdRoundIdRef = React.useRef<string | null>(null);
 
@@ -142,36 +174,79 @@ function ReviewStructuredPromptContent() {
       setIsEditingProblem(true);
       return;
     }
+    if (!problemText.trim()) {
+      setFieldError("prompt-problem", MISSING_MESSAGES["prompt-problem"]);
+      focusFirstError(["prompt-problem"]);
+      return;
+    }
     if (!storyId) {
       setIsEditingProblem(false);
       return;
     }
     setIsSavingProblem(true);
+    setFormError(null);
     try {
       await updateUserStory(projectId, storyId, { problemStatement: problemText });
       setIsEditingProblem(false);
     } catch (e) {
       console.error("Failed to persist problem", e);
-      setIsEditingProblem(false);
+      // Stay in edit mode so the text can be fixed or saved again.
+      const server = serverFieldErrors<PromptField>(
+        e,
+        { problemStatement: "prompt-problem" },
+        { fallback: "Couldn't save the problem." }
+      );
+      setErrors((prev) => ({ ...prev, ...server.fieldErrors }));
+      setFormError(server.formError);
+      focusFirstError(["prompt-problem"]);
     } finally {
       setIsSavingProblem(false);
     }
   };
 
-  // Generating from a blank prompt wastes a round and an LLM job.
-  const promptComplete = [
-    goalText,
-    problemText,
-    mustUseText,
-    comparisonQuestion,
-    designAName,
-    designADesc,
-    designBName,
-    designBDesc,
-  ].every((value) => value.trim().length > 0);
+  const handleRetryDraft = () => {
+    setErrors({});
+    setFormError(null);
+    handleRetry();
+  };
 
   const handleApproveAndGenerate = async () => {
-    if (!storyId || !promptComplete) return;
+    if (!storyId) return;
+
+    // Generating from a blank prompt wastes a round and an LLM job.
+    const values: Record<PromptField, string> = {
+      "prompt-goal": goalText,
+      "prompt-problem": problemText,
+      "prompt-must-use": mustUseText,
+      "prompt-question": comparisonQuestion,
+      "prompt-a-name": designAName,
+      "prompt-a-desc": designADesc,
+      "prompt-b-name": designBName,
+      "prompt-b-desc": designBDesc,
+    };
+    const missing: FieldErrors<PromptField> = {};
+    for (const field of FIELD_ORDER) {
+      if (!values[field].trim()) missing[field] = MISSING_MESSAGES[field];
+    }
+    setErrors(missing);
+    setFormError(null);
+    if (Object.keys(missing).length > 0) {
+      // Open the cards with a gap, so each message sits under its input.
+      if (missing["prompt-goal"]) setIsEditingGoal(true);
+      if (missing["prompt-problem"]) setIsEditingProblem(true);
+      if (missing["prompt-must-use"]) setIsEditingMustUse(true);
+      const diffFields: PromptField[] = [
+        "prompt-question",
+        "prompt-a-name",
+        "prompt-a-desc",
+        "prompt-b-name",
+        "prompt-b-desc",
+      ];
+      if (diffFields.some((field) => missing[field])) setIsEditingDiff(true);
+      focusFirstError([...FIELD_ORDER]);
+      return;
+    }
+
     setError(null);
     setIsGenerating(true);
 
@@ -219,10 +294,14 @@ function ReviewStructuredPromptContent() {
 
       router.push(`/projects/${projectId}/rounds/${roundId}/generate?job=${job.id}`);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || "Failed to trigger AI generation job.";
-      setError(msg);
+      const fallback = "Couldn't start the generation.";
+      const server = serverFieldErrors(err, ["prompt"], { fallback });
+      // "prompt" is built from every field, so its message belongs up top.
+      setFormError(
+        server.fieldErrors.prompt
+          ? `${fallback} ${server.fieldErrors.prompt}`
+          : server.formError
+      );
     } finally {
       setIsGenerating(false);
     }
@@ -273,7 +352,7 @@ function ReviewStructuredPromptContent() {
             <Button
               variant="outline"
               size="sm"
-              onClick={handleRetry}
+              onClick={handleRetryDraft}
               disabled={isLoading}
               className="h-8 gap-1.5 self-start sm:self-auto border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer shrink-0"
             >
@@ -283,6 +362,8 @@ function ReviewStructuredPromptContent() {
           </AlertDescription>
         </Alert>
       )}
+
+      <FormAlert message={formError} />
 
       {/* Two-Column Layout */}
       <div className="flex flex-col lg:flex-row gap-8 items-start">
@@ -312,8 +393,13 @@ function ReviewStructuredPromptContent() {
               </div>
             ) : isEditingGoal ? (
               <Input
+                {...fieldControlProps("prompt-goal", errors["prompt-goal"])}
+                aria-label="Goal"
                 value={goalText}
-                onChange={(e) => setGoalText(e.target.value)}
+                onChange={(e) => {
+                  setGoalText(e.target.value);
+                  clearFieldError("prompt-goal");
+                }}
                 className="rounded-[10px] text-sm"
               />
             ) : (
@@ -321,6 +407,7 @@ function ReviewStructuredPromptContent() {
                 {goalText}
               </p>
             )}
+            {!isLoading && <FieldError id="prompt-goal" error={errors["prompt-goal"]} />}
           </div>
 
           {/* Card 2: User & persona */}
@@ -393,9 +480,14 @@ function ReviewStructuredPromptContent() {
               </div>
             ) : isEditingProblem ? (
               <Textarea
+                {...fieldControlProps("prompt-problem", errors["prompt-problem"])}
+                aria-label="Problem"
                 rows={2}
                 value={problemText}
-                onChange={(e) => setProblemText(e.target.value)}
+                onChange={(e) => {
+                  setProblemText(e.target.value);
+                  clearFieldError("prompt-problem");
+                }}
                 className="rounded-[10px] text-sm"
               />
             ) : (
@@ -403,6 +495,7 @@ function ReviewStructuredPromptContent() {
                 {problemText}
               </p>
             )}
+            {!isLoading && <FieldError id="prompt-problem" error={errors["prompt-problem"]} />}
           </div>
 
           {/* Card 4: Must use */}
@@ -429,9 +522,14 @@ function ReviewStructuredPromptContent() {
               </div>
             ) : isEditingMustUse ? (
               <Textarea
+                {...fieldControlProps("prompt-must-use", errors["prompt-must-use"])}
+                aria-label="Must use"
                 rows={2}
                 value={mustUseText}
-                onChange={(e) => setMustUseText(e.target.value)}
+                onChange={(e) => {
+                  setMustUseText(e.target.value);
+                  clearFieldError("prompt-must-use");
+                }}
                 className="rounded-[10px] text-sm"
               />
             ) : (
@@ -439,6 +537,7 @@ function ReviewStructuredPromptContent() {
                 {mustUseText}
               </p>
             )}
+            {!isLoading && <FieldError id="prompt-must-use" error={errors["prompt-must-use"]} />}
           </div>
 
           {/* Card 5: How A and B differ */}
@@ -467,8 +566,13 @@ function ReviewStructuredPromptContent() {
                 <Skeleton className="h-5 w-3/4 rounded-md" />
               ) : isEditingDiff ? (
                 <Input
+                  {...fieldControlProps("prompt-question", errors["prompt-question"])}
+                  aria-label="Testers compare"
                   value={comparisonQuestion}
-                  onChange={(e) => setComparisonQuestion(e.target.value)}
+                  onChange={(e) => {
+                    setComparisonQuestion(e.target.value);
+                    clearFieldError("prompt-question");
+                  }}
                   className="rounded-[10px] text-sm"
                 />
               ) : (
@@ -476,6 +580,7 @@ function ReviewStructuredPromptContent() {
                   {comparisonQuestion}
                 </h3>
               )}
+              {!isLoading && <FieldError id="prompt-question" error={errors["prompt-question"]} />}
             </div>
 
             {/* Side-by-side Variant Cards */}
@@ -496,18 +601,30 @@ function ReviewStructuredPromptContent() {
                 ) : isEditingDiff ? (
                   <div className="space-y-2 pt-1">
                     <Input
+                      {...fieldControlProps("prompt-a-name", errors["prompt-a-name"])}
+                      aria-label="Design A name"
                       value={designAName}
-                      onChange={(e) => setDesignAName(e.target.value)}
+                      onChange={(e) => {
+                        setDesignAName(e.target.value);
+                        clearFieldError("prompt-a-name");
+                      }}
                       placeholder="Variant name"
                       className="text-xs rounded-md h-7"
                     />
+                    <FieldError id="prompt-a-name" error={errors["prompt-a-name"]} />
                     <Textarea
+                      {...fieldControlProps("prompt-a-desc", errors["prompt-a-desc"])}
+                      aria-label="Design A description"
                       rows={2}
                       value={designADesc}
-                      onChange={(e) => setDesignADesc(e.target.value)}
+                      onChange={(e) => {
+                        setDesignADesc(e.target.value);
+                        clearFieldError("prompt-a-desc");
+                      }}
                       placeholder="Description"
                       className="text-xs rounded-md"
                     />
+                    <FieldError id="prompt-a-desc" error={errors["prompt-a-desc"]} />
                   </div>
                 ) : (
                   <>
@@ -517,6 +634,8 @@ function ReviewStructuredPromptContent() {
                     <p className="text-sm text-foreground/90 leading-relaxed">
                       {designADesc}
                     </p>
+                    <FieldError id="prompt-a-name" error={errors["prompt-a-name"]} />
+                    <FieldError id="prompt-a-desc" error={errors["prompt-a-desc"]} />
                   </>
                 )}
               </div>
@@ -537,18 +656,30 @@ function ReviewStructuredPromptContent() {
                 ) : isEditingDiff ? (
                   <div className="space-y-2 pt-1">
                     <Input
+                      {...fieldControlProps("prompt-b-name", errors["prompt-b-name"])}
+                      aria-label="Design B name"
                       value={designBName}
-                      onChange={(e) => setDesignBName(e.target.value)}
+                      onChange={(e) => {
+                        setDesignBName(e.target.value);
+                        clearFieldError("prompt-b-name");
+                      }}
                       placeholder="Variant name"
                       className="text-xs rounded-md h-7"
                     />
+                    <FieldError id="prompt-b-name" error={errors["prompt-b-name"]} />
                     <Textarea
+                      {...fieldControlProps("prompt-b-desc", errors["prompt-b-desc"])}
+                      aria-label="Design B description"
                       rows={2}
                       value={designBDesc}
-                      onChange={(e) => setDesignBDesc(e.target.value)}
+                      onChange={(e) => {
+                        setDesignBDesc(e.target.value);
+                        clearFieldError("prompt-b-desc");
+                      }}
                       placeholder="Description"
                       className="text-xs rounded-md"
                     />
+                    <FieldError id="prompt-b-desc" error={errors["prompt-b-desc"]} />
                   </div>
                 ) : (
                   <>
@@ -558,6 +689,8 @@ function ReviewStructuredPromptContent() {
                     <p className="text-sm text-foreground/90 leading-relaxed">
                       {designBDesc}
                     </p>
+                    <FieldError id="prompt-b-name" error={errors["prompt-b-name"]} />
+                    <FieldError id="prompt-b-desc" error={errors["prompt-b-desc"]} />
                   </>
                 )}
               </div>
@@ -675,12 +808,7 @@ function ReviewStructuredPromptContent() {
 
         <Button
           onClick={handleApproveAndGenerate}
-          disabled={isGenerating || isLoading || !promptComplete}
-          title={
-            !isLoading && !promptComplete
-              ? "Fill in every field of the prompt before generating."
-              : undefined
-          }
+          disabled={isGenerating || isLoading}
           className="gap-2 rounded-[10px] h-8 px-4 font-medium text-sm bg-[#9ae600] text-[#35530e] hover:bg-[#8ee000] cursor-pointer shadow-2xs"
         >
           <HugeIcon icon={SparklesIcon} size={16} />

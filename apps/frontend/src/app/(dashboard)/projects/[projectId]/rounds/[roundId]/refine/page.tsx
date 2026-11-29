@@ -36,6 +36,7 @@ import {
   ViewIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
+import { serverFieldErrors } from "@/lib/server-field-errors";
 import { useStoryBreadcrumbs } from "@/components/layout/use-story-breadcrumbs";
 import { useSidebarMode } from "@/contexts/sidebar-context";
 import { useJobStream } from "@/components/generation/use-job-stream";
@@ -589,7 +590,7 @@ function RefineContent() {
     return [...unsent, ...sent];
   }, [currentPins, sentByVariant, shownVariantId, variants, lines]);
 
-  const handleSend = async (text: string): Promise<boolean> => {
+  const handleSend = async (text: string): Promise<boolean | string> => {
     if (!shown) return false;
     setSending(true);
     setError(null);
@@ -617,9 +618,13 @@ function RefineContent() {
       });
       return true;
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setError(msg ?? "Couldn't send the change. Try again.");
-      return false;
+      const server = serverFieldErrors(err, ["prompt"], {
+        fallback: "Couldn't send the change.",
+        labels: { prompt: "Change request" },
+      });
+      setError(server.formError);
+      // A message about the text itself goes under the chat input.
+      return server.fieldErrors.prompt ?? false;
     } finally {
       setSending(false);
     }
