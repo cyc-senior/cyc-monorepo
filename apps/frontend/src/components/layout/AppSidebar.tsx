@@ -107,9 +107,9 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
     .join("")
     .toUpperCase();
 
-  const workspaceInitials = (currentWorkspace?.name || "W")
-    .slice(0, 2)
-    .toUpperCase();
+  const workspaceInitials = React.useMemo(()=>{
+    return getWorkspaceInitials(currentWorkspace?.name || "WS")
+  }, [currentWorkspace?.name]);
 
   const handleSelectWorkspace = (ws: (typeof workspaces)[number]) => {
     setCurrentWorkspace(ws);
