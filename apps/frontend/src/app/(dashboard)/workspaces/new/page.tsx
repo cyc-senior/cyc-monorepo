@@ -21,6 +21,7 @@ import {
   AlertCircleIcon,
   Loading03Icon,
 } from "@hugeicons/core-free-icons";
+import { getWorkspaceInitials } from "@/lib/utils";
 
 export default function CreateWorkspaceScreen8Page() {
   const router = useRouter();
@@ -39,15 +40,9 @@ export default function CreateWorkspaceScreen8Page() {
   // Teammate invite emails list
   const [inviteEmails, setInviteEmails] = React.useState<string[]>([""]);
 
-  const initials = name.trim()
-    ? name
-        .trim()
-        .split(" ")
-        .slice(0, 2)
-        .map((w) => w[0])
-        .join("")
-        .toUpperCase()
-    : "WS";
+  const initials = React.useMemo(()=>{
+    return getWorkspaceInitials(name)
+  }, [name])
 
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -122,7 +117,9 @@ export default function CreateWorkspaceScreen8Page() {
       const updatedList = await refreshWorkspaces();
       const current = updatedList.find((w) => w.id === created.id) || created;
       setCurrentWorkspace(current);
-
+      
+      // Reset name when successfully create workspace.
+      setName("");
       router.push("/projects");
     } catch (err: unknown) {
       const message =

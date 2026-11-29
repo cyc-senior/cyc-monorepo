@@ -39,6 +39,7 @@ import {
   UserAdd01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
+import { getWorkspaceInitials } from "@/lib/utils";
 
 interface AppSidebarProps {
   collapsed?: boolean;
@@ -159,7 +160,7 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
                           <AvatarImage src={ws.avatarUrl} alt={ws.name} />
                         ) : null}
                         <AvatarFallback className="bg-primary/10 text-primary text-[10px] font-semibold rounded-[7px]">
-                          {(ws.name || "W").slice(0, 2).toUpperCase()}
+                          {getWorkspaceInitials(ws.name)}
                         </AvatarFallback>
                       </Avatar>
                       <span className="truncate">{ws.name}</span>

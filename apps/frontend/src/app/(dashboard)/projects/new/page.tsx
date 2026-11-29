@@ -130,7 +130,7 @@ export default function CreateProjectPage() {
           {/* 2. Page Head */}
           <div className="flex flex-col gap-2 items-start w-full">
             <p className="font-semibold text-xs tracking-[0.96px] uppercase text-muted-foreground">
-              STEP 1 OF 3 · PROJECT
+              STEP 1 OF 3 - PROJECT
             </p>
             <h1 className="font-heading font-medium text-[36px] leading-[40px] tracking-[-0.72px] text-foreground">
               New project
