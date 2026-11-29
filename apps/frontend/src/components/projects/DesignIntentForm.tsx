@@ -7,6 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogFooter,
@@ -358,31 +365,34 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
                   <Label htmlFor="design-system" className="text-sm font-medium text-foreground">
                     Design system / guideline
                   </Label>
-                  <select
-                    id="design-system"
+                  <Select
                     value={designSystem}
-                    onChange={(e) => setDesignSystem(e.target.value as "SHADCN" | "MUI")}
-                    className="w-full h-9 rounded-[10px] border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring shadow-xs cursor-pointer"
+                    onValueChange={(value) => setDesignSystem(value as "SHADCN" | "MUI")}
                   >
-                    <option value="SHADCN">shadcn</option>
-                    <option value="MUI">Material UI</option>
-                  </select>
+                    <SelectTrigger id="design-system" className="rounded-[10px] border-border bg-card text-foreground cursor-pointer">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="SHADCN">shadcn</SelectItem>
+                      <SelectItem value="MUI">Material UI</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="accessibility" className="text-sm font-medium text-foreground">
                     Accessibility standard
                   </Label>
-                  <select
-                    id="accessibility"
-                    value={accessibilityStandard}
-                    onChange={(e) => setAccessibilityStandard(e.target.value)}
-                    className="w-full h-9 rounded-[10px] border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring shadow-xs cursor-pointer"
-                  >
-                    <option value="WCAG 2.2 AA">WCAG 2.2 AA</option>
-                    <option value="WCAG 2.2 AAA">WCAG 2.2 AAA</option>
-                    <option value="WCAG 2.1 AA">WCAG 2.1 AA</option>
-                  </select>
+                  <Select value={accessibilityStandard} onValueChange={setAccessibilityStandard}>
+                    <SelectTrigger id="accessibility" className="rounded-[10px] border-border bg-card text-foreground cursor-pointer">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="WCAG 2.2 AA">WCAG 2.2 AA</SelectItem>
+                      <SelectItem value="WCAG 2.2 AAA">WCAG 2.2 AAA</SelectItem>
+                      <SelectItem value="WCAG 2.1 AA">WCAG 2.1 AA</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 

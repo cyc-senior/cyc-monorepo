@@ -8,12 +8,18 @@ import { listWorkspaceProjects } from "@/services/project.service";
 import { useApiDataVersion } from "@/lib/use-api-data-version";
 import { ProjectWithRole } from "@/types/project";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { CYCProjectCard, ProjectStatusBadge } from "@/components/projects";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   FolderAddIcon,
   Search01Icon,
-  ArrowDown01Icon,
   GridViewIcon,
   ListViewIcon,
   Loading03Icon,
@@ -195,43 +201,31 @@ function ProjectsView() {
               </div>
 
               {/* Role Filter (Figma Node 819:17303) */}
-              <div className="relative">
-                <select
-                  value={roleFilter}
-                  onChange={(e) => setRoleFilter(e.target.value)}
-                  className="h-8 pl-3 pr-8 rounded-[10px] border border-border bg-card text-sm font-medium text-foreground appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring"
-                >
-                  <option value="ALL">Role</option>
-                  <option value="DESIGNER">Designer</option>
-                  <option value="PROJECT_MANAGER">Project Manager</option>
-                  <option value="PRODUCT_OWNER">Product Owner</option>
-                  <option value="CLIENT">Client</option>
-                  <option value="DEVELOPER">Developer</option>
-                </select>
-                <HugeIcon
-                  icon={ArrowDown01Icon}
-                  size={14}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                />
-              </div>
+              <Select value={roleFilter} onValueChange={setRoleFilter}>
+                <SelectTrigger aria-label="Filter by role" className="h-8 w-auto gap-2 rounded-[10px] border-border bg-card pl-3 pr-2.5 font-medium text-foreground cursor-pointer">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Role</SelectItem>
+                  <SelectItem value="DESIGNER">Designer</SelectItem>
+                  <SelectItem value="PROJECT_MANAGER">Project Manager</SelectItem>
+                  <SelectItem value="PRODUCT_OWNER">Product Owner</SelectItem>
+                  <SelectItem value="CLIENT">Client</SelectItem>
+                  <SelectItem value="DEVELOPER">Developer</SelectItem>
+                </SelectContent>
+              </Select>
 
               {/* Date / Sort Filter (Figma Node 819:17312) */}
-              <div className="relative">
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                  className="h-8 pl-3 pr-8 rounded-[10px] border border-border bg-card text-sm font-medium text-foreground appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring"
-                >
-                  <option value="NEWEST">Date</option>
-                  <option value="OLDEST">Oldest</option>
-                  <option value="NAME">Name</option>
-                </select>
-                <HugeIcon
-                  icon={ArrowDown01Icon}
-                  size={14}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                />
-              </div>
+              <Select value={sortBy} onValueChange={setSortBy}>
+                <SelectTrigger aria-label="Sort projects" className="h-8 w-auto gap-2 rounded-[10px] border-border bg-card pl-3 pr-2.5 font-medium text-foreground cursor-pointer">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NEWEST">Date</SelectItem>
+                  <SelectItem value="OLDEST">Oldest</SelectItem>
+                  <SelectItem value="NAME">Name</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             {/* View toggle (Figma Node 819:17328) */}
