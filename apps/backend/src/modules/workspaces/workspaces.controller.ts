@@ -170,6 +170,14 @@ export class WorkspacesController {
       .then((avatarUrl) => ({ avatarUrl }))
   }
 
+  /** Remove the workspace picture. Succeeds when there is none. */
+  @Delete(':workspaceId/picture')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @AuthorizeWorkspace(WorkspacePermission.WorkspaceUpdate)
+  removePicture(@UuidParam('workspaceId') workspaceId: string): Promise<void> {
+    return this.workspaces.removePicture(workspaceId)
+  }
+
   /** Get a workspace and the caller's role in it. */
   @Get(':workspaceId')
   @AuthorizeWorkspace(WorkspacePermission.WorkspaceRead)

@@ -22,7 +22,8 @@ interface WorkspaceContextType {
   isLoading: boolean;
   isTester: boolean;
   refreshWorkspaces: () => Promise<Workspace[]>;
-  setWorkspaceAvatar: (workspaceId: string, avatarUrl: string) => void;
+  /** Shows a new picture at once, or with `null` forgets the removed one. */
+  setWorkspaceAvatar: (workspaceId: string, avatarUrl: string | null) => void;
 }
 
 const STORAGE_AVATAR_PREFIX = "cyc_ws_avatar_";
@@ -36,10 +37,14 @@ const getStoredWorkspaceAvatar = (id: string): string | null => {
   }
 };
 
-const persistWorkspaceAvatar = (id: string, avatarUrl: string) => {
+const persistWorkspaceAvatar = (id: string, avatarUrl: string | null) => {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(`${STORAGE_AVATAR_PREFIX}${id}`, avatarUrl);
+    if (avatarUrl) {
+      localStorage.setItem(`${STORAGE_AVATAR_PREFIX}${id}`, avatarUrl);
+    } else {
+      localStorage.removeItem(`${STORAGE_AVATAR_PREFIX}${id}`);
+    }
   } catch {}
 };
 
@@ -102,7 +107,7 @@ export function WorkspaceProvider({
   }, [user]);
 
   const setWorkspaceAvatar = useCallback(
-    (workspaceId: string, avatarUrl: string) => {
+    (workspaceId: string, avatarUrl: string | null) => {
       persistWorkspaceAvatar(workspaceId, avatarUrl);
       setWorkspaces((prev) =>
         prev.map((ws) => (ws.id === workspaceId ? { ...ws, avatarUrl } : ws))

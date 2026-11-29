@@ -32,6 +32,7 @@ import { Workspace } from "@/types/workspace";
 import {
   updateWorkspace,
   uploadWorkspacePicture,
+  removeWorkspacePicture,
   inviteWorkspaceMember,
 } from "@/services/workspace.service";
 import { useWorkspace } from "@/contexts/workspace-context";
@@ -117,7 +118,8 @@ function WorkspaceSettingsContent({
       return;
     }
     setIsSubmitting(true);
-    let uploading = false;
+    /** What is being saved, to word a failure. */
+    let step: "workspace" | "upload" | "remove" = "workspace";
 
     try {
       // 1. Update name if changed
@@ -125,16 +127,21 @@ function WorkspaceSettingsContent({
         await updateWorkspace(workspace.id, name.trim());
       }
 
-      // 2. Upload avatar if new file selected
+      // 2. Upload the new picture, or delete the one that was removed
       if (avatarFile) {
-        uploading = true;
+        step = "upload";
         await uploadWorkspacePicture(workspace.id, avatarFile);
-        uploading = false;
+        step = "workspace";
         // Uploaded: a retry after a failed invitation must not upload again.
         setAvatarFile(null);
         if (avatarPreview) {
           setWorkspaceAvatar(workspace.id, avatarPreview);
         }
+      } else if (!avatarPreview && workspace.avatarUrl) {
+        step = "remove";
+        await removeWorkspacePicture(workspace.id);
+        step = "workspace";
+        setWorkspaceAvatar(workspace.id, null);
       }
 
       // 3. Send invitations for non-empty emails
@@ -176,15 +183,17 @@ function WorkspaceSettingsContent({
         err,
         { name: "ws-name", file: "ws-photo" },
         {
-          fallback: uploading
-            ? "Couldn't upload the picture."
-            : "Couldn't save the workspace.",
+          fallback: {
+            workspace: "Couldn't save the workspace.",
+            upload: "Couldn't upload the picture.",
+            remove: "Couldn't remove the picture.",
+          }[step],
           labels: { name: "Workspace name", file: "Picture" },
         }
       );
       // The upload's refusals (type, size) are all about the chosen file.
       const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-      if (uploading && (status === 400 || status === 413)) {
+      if (step === "upload" && (status === 400 || status === 413)) {
         setErrors({
           "ws-photo": server.fieldErrors["ws-photo"] ?? server.formError ?? "",
         });
