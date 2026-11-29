@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useStoryBreadcrumbs } from "@/components/layout/use-story-breadcrumbs";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,7 +21,6 @@ import { PersonaCombobox } from "@/components/projects/PersonaCombobox";
 import { ScreenTagsInput, withScreens } from "@/components/projects/ScreenTagsInput";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
-  Tick01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
 } from "@hugeicons/core-free-icons";
@@ -53,6 +53,11 @@ const FIELD_ORDER = [
 ] as const;
 
 type StoryField = (typeof FIELD_ORDER)[number];
+
+const DEVICE_OPTIONS = [
+  { value: "DESKTOP", label: "Desktop" },
+  { value: "MOBILE", label: "Mobile" },
+];
 
 /**
  * API property → the field that shows its error. `title` and `description` are
@@ -536,55 +541,26 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                   aria-describedby={errors.devices ? "devices-error" : undefined}
                   className="flex w-fit items-center gap-5 mt-1 rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 >
-                  {/* Desktop Checkbox */}
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={devices.includes("DESKTOP")}
-                    aria-invalid={errors.devices ? true : undefined}
-                    onClick={() => toggleDevice("DESKTOP")}
-                    className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer select-none"
-                  >
-                    <span
-                      className={`h-4 w-4 rounded border flex items-center justify-center transition-colors ${
-                        devices.includes("DESKTOP")
-                          ? "bg-[#ecfccb] border-[#9ae600] text-[#497d00]"
-                          : errors.devices
-                          ? "border-destructive bg-card"
-                          : "border-border bg-card"
-                      }`}
-                    >
-                      {devices.includes("DESKTOP") && (
-                        <HugeIcon icon={Tick01Icon} size={12} />
-                      )}
-                    </span>
-                    <span>Desktop</span>
-                  </button>
-
-                  {/* Mobile Checkbox */}
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={devices.includes("MOBILE")}
-                    aria-invalid={errors.devices ? true : undefined}
-                    onClick={() => toggleDevice("MOBILE")}
-                    className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer select-none"
-                  >
-                    <span
-                      className={`h-4 w-4 rounded border flex items-center justify-center transition-colors ${
-                        devices.includes("MOBILE")
-                          ? "bg-[#ecfccb] border-[#9ae600] text-[#497d00]"
-                          : errors.devices
-                          ? "border-destructive bg-card"
-                          : "border-border bg-card"
-                      }`}
-                    >
-                      {devices.includes("MOBILE") && (
-                        <HugeIcon icon={Tick01Icon} size={12} />
-                      )}
-                    </span>
-                    <span>Mobile</span>
-                  </button>
+                  {DEVICE_OPTIONS.map((device) => {
+                    const checkboxId = `device-${device.value.toLowerCase()}`;
+                    return (
+                      <div key={device.value} className="flex items-center gap-2">
+                        <Checkbox
+                          id={checkboxId}
+                          checked={devices.includes(device.value)}
+                          onCheckedChange={() => toggleDevice(device.value)}
+                          aria-invalid={errors.devices ? true : undefined}
+                          className="border-border bg-card cursor-pointer data-[state=checked]:border-[#9ae600] data-[state=checked]:bg-[#ecfccb] data-[state=checked]:text-[#497d00] dark:data-[state=checked]:bg-[#ecfccb]"
+                        />
+                        <Label
+                          htmlFor={checkboxId}
+                          className="text-sm font-medium text-foreground cursor-pointer"
+                        >
+                          {device.label}
+                        </Label>
+                      </div>
+                    );
+                  })}
                 </div>
                 <FieldError id="devices" error={errors.devices} />
                 <p className="text-xs text-muted-foreground pt-1">
