@@ -63,6 +63,16 @@ export async function uploadWorkspacePicture(
 }
 
 /**
+ * Removes a workspace's picture.
+ */
+export async function removeWorkspacePicture(
+  workspaceId: string
+): Promise<void> {
+  // Backend: DELETE /workspaces/:workspaceId/picture (204, also when none).
+  await api.delete(`/workspaces/${workspaceId}/picture`);
+}
+
+/**
  * Invites a user by email to join a workspace.
  */
 export async function inviteWorkspaceMember(

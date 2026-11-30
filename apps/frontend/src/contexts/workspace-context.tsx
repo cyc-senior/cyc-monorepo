@@ -22,26 +22,7 @@ interface WorkspaceContextType {
   isLoading: boolean;
   isTester: boolean;
   refreshWorkspaces: () => Promise<Workspace[]>;
-  setWorkspaceAvatar: (workspaceId: string, avatarUrl: string) => void;
 }
-
-const STORAGE_AVATAR_PREFIX = "cyc_ws_avatar_";
-
-const getStoredWorkspaceAvatar = (id: string): string | null => {
-  if (typeof window === "undefined") return null;
-  try {
-    return localStorage.getItem(`${STORAGE_AVATAR_PREFIX}${id}`);
-  } catch {
-    return null;
-  }
-};
-
-const persistWorkspaceAvatar = (id: string, avatarUrl: string) => {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(`${STORAGE_AVATAR_PREFIX}${id}`, avatarUrl);
-  } catch {}
-};
 
 const WorkspaceContext = createContext<WorkspaceContextType | undefined>(
   undefined
@@ -75,11 +56,7 @@ export function WorkspaceProvider({
       setIsLoading(true);
       // Called after a write, which already cleared the cache: a plain read
       // fetches anew and shares the request with the reload below.
-      const rawList = await listWorkspaces();
-      const list = rawList.map((ws) => ({
-        ...ws,
-        avatarUrl: ws.avatarUrl || getStoredWorkspaceAvatar(ws.id) || null,
-      }));
+      const list = await listWorkspaces();
 
       setWorkspaces(list);
       setCurrentWorkspace((prev) => {
@@ -101,19 +78,6 @@ export function WorkspaceProvider({
     }
   }, [user]);
 
-  const setWorkspaceAvatar = useCallback(
-    (workspaceId: string, avatarUrl: string) => {
-      persistWorkspaceAvatar(workspaceId, avatarUrl);
-      setWorkspaces((prev) =>
-        prev.map((ws) => (ws.id === workspaceId ? { ...ws, avatarUrl } : ws))
-      );
-      setCurrentWorkspace((prev) =>
-        prev?.id === workspaceId ? { ...prev, avatarUrl } : prev
-      );
-    },
-    []
-  );
-
   useEffect(() => {
     let isMounted = true;
 
@@ -122,12 +86,8 @@ export function WorkspaceProvider({
         return;
       }
       try {
-        const rawList = await listWorkspaces();
+        const list = await listWorkspaces();
         if (!isMounted) return;
-        const list = rawList.map((ws) => ({
-          ...ws,
-          avatarUrl: ws.avatarUrl || getStoredWorkspaceAvatar(ws.id) || null,
-        }));
         setWorkspaces(list);
         setCurrentWorkspace((prev) => {
           if (list.length === 0) return null;
@@ -171,16 +131,8 @@ export function WorkspaceProvider({
       isLoading,
       isTester,
       refreshWorkspaces,
-      setWorkspaceAvatar,
     }),
-    [
-      workspaces,
-      currentWorkspace,
-      isLoading,
-      isTester,
-      refreshWorkspaces,
-      setWorkspaceAvatar,
-    ]
+    [workspaces, currentWorkspace, isLoading, isTester, refreshWorkspaces]
   );
 
   return (

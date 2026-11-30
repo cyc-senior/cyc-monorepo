@@ -144,6 +144,20 @@ export class WorkspacesService {
   }
 
   /**
+   * Deletes the picture and clears its key, so the old URL stops working.
+   * Succeeds when there is no picture.
+   */
+  async removePicture(workspaceId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.workspaceAvatar.deleteMany({ where: { workspaceId } })
+      await tx.workspace.update({
+        where: { id: workspaceId },
+        data: { avatarKey: null },
+      })
+    })
+  }
+
+  /**
    * The bytes behind `avatarUrl`. Public by design (an `<img>` has no bearer
    * token), so the URL carries an unguessable key that upload/removal rotates.
    */

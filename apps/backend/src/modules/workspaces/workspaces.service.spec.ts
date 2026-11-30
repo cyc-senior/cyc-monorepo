@@ -137,6 +137,26 @@ describe('WorkspacesService avatars', () => {
     expect(url).toContain('key=new-key')
   })
 
+  it('deletes the picture and clears its key on removal', async () => {
+    const tx = {
+      workspaceAvatar: { deleteMany: jest.fn() },
+      workspace: { update: jest.fn() },
+    }
+    const prisma = {
+      $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    }
+
+    await makeService(prisma).removePicture(ID)
+
+    expect(tx.workspaceAvatar.deleteMany).toHaveBeenCalledWith({
+      where: { workspaceId: ID },
+    })
+    expect(tx.workspace.update).toHaveBeenCalledWith({
+      where: { id: ID },
+      data: { avatarKey: null },
+    })
+  })
+
   it('only serves bytes when the key matches', async () => {
     const findUnique = jest.fn().mockResolvedValue({
       avatarKey: 'right-key',
