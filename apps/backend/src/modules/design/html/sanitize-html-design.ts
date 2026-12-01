@@ -5,7 +5,11 @@ export const MAX_HTML_BYTES = 400_000
 
 const FONT_STYLESHEET = /^https:\/\/fonts\.googleapis\.com\//i
 
-/** Tags a static design may use. No script, iframe, object, embed, base, form action. */
+/**
+ * Tags a design may use. Inline <script> only (no src): the frontend runs it in
+ * an opaque-origin sandbox under a no-network CSP. No iframe, object, embed,
+ * base, form action or http-equiv meta.
+ */
 const TAGS = [
   'html',
   'head',
@@ -14,6 +18,7 @@ const TAGS = [
   'meta',
   'link',
   'style',
+  'script',
   'header',
   'nav',
   'main',
@@ -171,14 +176,30 @@ const SVG_ATTRIBUTES = [
 
 const OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: TAGS,
-  // <style> is needed for a high-fidelity design; its CSS is cleaned below and
-  // the frontend renders the document in a sandboxed iframe without scripts.
+  // <style> and inline <script> make a high-fidelity, interactive prototype.
+  // CSS is cleaned below; scripts keep no src and run only in the frontend's
+  // sandbox (scripts, never same-origin) behind a CSP with no network access.
   allowVulnerableTags: true,
   allowedAttributes: {
     '*': GLOBAL_ATTRIBUTES,
     html: ['lang', 'dir'],
     meta: ['charset', 'name', 'content'],
     link: ['rel', 'href', 'crossorigin'],
+    // Never src: only the design's own inline code runs. Other types are data
+    // blocks a script reads (JSON, templates) and must stay non-executable.
+    script: [
+      {
+        name: 'type',
+        multiple: false,
+        values: [
+          'module',
+          'text/javascript',
+          'application/json',
+          'application/ld+json',
+          'text/template',
+        ],
+      },
+    ],
     a: ['href', 'name'],
     img: ['src', 'alt', 'width', 'height', 'loading', 'decoding'],
     input: [
@@ -261,11 +282,30 @@ const OPTIONS: sanitizeHtml.IOptions = {
     ),
 }
 
+const SCRIPT_BLOCK = /(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi
+
+/** Applies `fn` to everything but the bodies of <script> elements. */
+function outsideScripts(html: string, fn: (part: string) => string): string {
+  let out = ''
+  let last = 0
+  for (const match of html.matchAll(SCRIPT_BLOCK)) {
+    const start = match.index
+    out += fn(html.slice(last, start) + match[1]) + match[2] + match[3]
+    last = start + match[0].length
+  }
+  return out + fn(html.slice(last))
+}
+
 /**
  * CSS hazards: imports, legacy script hooks and `url()`s to anything other
- * than https, data images/fonts and in-document references.
+ * than https, data images/fonts and in-document references. Script bodies
+ * are left alone: they are code, not CSS, and the CSP limits what they do.
  */
 function cleanCss(html: string): string {
+  return outsideScripts(html, cleanCssPart)
+}
+
+function cleanCssPart(html: string): string {
   return html
     .replace(/@import[^;]*;?/gi, '')
     .replace(/expression\s*\(/gi, 'blocked(')
@@ -281,11 +321,12 @@ function cleanCss(html: string): string {
 }
 
 /**
- * Turns LLM- or designer-written HTML into a static, self-contained document
- * that is safe to hand to the frontend: no scripts, event handlers, frames,
- * external resources (except Google Fonts) or `javascript:` URLs. The
- * frontend must still render it in `<iframe sandbox srcdoc>` (no
- * `allow-scripts`, no `allow-same-origin`); this is defence in depth.
+ * Turns LLM- or designer-written HTML into a self-contained document that is
+ * safe to hand to the frontend: inline scripts only (no src), no event-handler
+ * attributes, frames, external resources (except Google Fonts), http-equiv
+ * meta or `javascript:` URLs. The frontend must render it in
+ * `<iframe sandbox="allow-scripts allow-forms" srcdoc>` (never
+ * `allow-same-origin`) with its CSP in front (`design-frame.ts`).
  */
 export function sanitizeDesignHtml(raw: string): string {
   const cleaned = cleanCss(sanitizeHtml(quoteSelfClosing(raw), OPTIONS)).trim()
