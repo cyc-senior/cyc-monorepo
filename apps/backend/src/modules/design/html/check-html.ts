@@ -28,7 +28,7 @@ export interface HtmlReport {
   errors: number
   warnings: number
   issues: HtmlIssue[]
-  /** What the sanitizer removed (scripts, handlers, external resources, ...). */
+  /** What the sanitizer removed (external scripts, handlers, external resources, ...). */
   removed: string[]
   bytes: number
 }
@@ -134,7 +134,10 @@ function unsafeParts(raw: string): string[] {
   const count = (test: (el: Element) => boolean) =>
     DomUtils.findAll(test, dom).length
   const parts: Array<[number, string]> = [
-    [count((el) => el.name === 'script'), '<script> element(s)'],
+    [
+      count((el) => el.name === 'script' && 'src' in el.attribs),
+      'external <script src>(s)',
+    ],
     [
       count((el) =>
         ['iframe', 'frame', 'object', 'embed', 'base', 'applet'].includes(

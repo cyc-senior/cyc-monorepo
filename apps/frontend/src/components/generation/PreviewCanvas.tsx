@@ -21,8 +21,14 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
-import { elementPath, toPickedElement } from "./html-components";
-import { designDocument } from "./design-document";
+import { frameDocument } from "./design-document";
+import {
+  connectDesignFrame,
+  DESIGN_FRAME_SANDBOX,
+  type DesignFrameConnection,
+  type FrameAnchor,
+  type FrameMessage,
+} from "./design-frame";
 import type { PickedElement, PinAnchor } from "./versions";
 
 export interface DevicePreset {
@@ -202,11 +208,6 @@ function NumberField({
 
 const POPOVER_WIDTH = 260;
 
-/** Crosshair over the design while comment mode is on. */
-function setCursor(doc: Document | null | undefined, picking: boolean) {
-  if (doc?.body) doc.body.style.cursor = picking ? "crosshair" : "";
-}
-
 /** Left offset of a popover next to a pin, flipped when it would overflow. */
 function popoverLeft(left: number, frameWidth: number): number {
   return left + 16 + POPOVER_WIDTH > frameWidth ? -POPOVER_WIDTH - 8 : 16;
@@ -354,10 +355,10 @@ function DraftComposer({
 
 /**
  * A browser-like frame around a generated design: device presets, size,
- * zoom, reload and resize handles. The design is a sanitized, script-free
- * document in a sandboxed iframe with `allow-same-origin` but never
- * `allow-scripts`, so nothing in the design can run while this page reads its
- * DOM to drop and follow comment pins.
+ * zoom, reload and resize handles. The design is an interactive prototype
+ * running in a sandboxed iframe with `allow-scripts` but never
+ * `allow-same-origin` (see `design-frame.ts`): it works like the real product,
+ * and comment mode reaches its DOM only through the injected picker.
  */
 export function PreviewCanvas({
   html,
@@ -378,14 +379,16 @@ export function PreviewCanvas({
   onBack,
   onForward,
 }: PreviewCanvasProps) {
-  // Links stay inside the design instead of loading the app in the frame.
-  const previewHtml = React.useMemo(() => designDocument(html), [html]);
+  // Links stay inside the design; the CSP and comment picker go in front.
+  const previewHtml = React.useMemo(() => frameDocument(html), [html]);
   const areaRef = React.useRef<HTMLDivElement>(null);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const [area, setArea] = React.useState({ width: 0, height: 0 });
   const [reloads, setReloads] = React.useState(0);
   const [hover, setHover] = React.useState<Selection | null>(null);
   const [dragging, setDragging] = React.useState(false);
+  /** The design stopped answering (endless loop) or navigated its frame away. */
+  const [frameProblem, setFrameProblem] = React.useState<"stalled" | "navigated" | null>(null);
 
   React.useEffect(() => {
     const el = areaRef.current;
@@ -413,14 +416,18 @@ export function PreviewCanvas({
   const setSize = (next: Partial<Pick<ViewportState, "width" | "height">>) =>
     onViewportChange({ ...viewport, presetId: CUSTOM, width, height, ...next });
 
-  // The design document is same-origin (still no `allow-scripts`, so nothing
-  // in it can run) so this page can find pinned elements and follow scroll.
+  // The design runs in an opaque origin: this page never touches its DOM.
+  // The picker inside reports clicks and pin positions over a private port.
+  const connection = React.useRef<DesignFrameConnection | null>(null);
+  /** The document the port was handed to; a second load of it is a navigation. */
+  const loadedKey = React.useRef<string | null>(null);
   const pickModeRef = React.useRef(pickMode);
   const onPickRef = React.useRef(onPick);
   React.useEffect(() => {
     pickModeRef.current = pickMode;
     onPickRef.current = onPick;
-    setCursor(iframeRef.current?.contentDocument, pickMode);
+    // The hover box only draws in pick mode, so a stale one never shows.
+    connection.current?.setComment(pickMode);
   }, [pickMode, onPick]);
 
   // An open pin popover closes on any click outside it: on this page, or
@@ -443,84 +450,75 @@ export function PreviewCanvas({
   }, [activePinId, onActivatePin]);
 
   const [positions, setPositions] = React.useState<Record<string, PinPosition>>({});
-  const anchors = React.useMemo(() => {
-    const list: Array<[string, PinAnchor]> = pins.map((p) => [p.id, p.anchor]);
-    if (draft) list.push(["draft", draft.anchor]);
+  const anchors = React.useMemo<FrameAnchor[]>(() => {
+    const list: FrameAnchor[] = pins.map((p) => ({ id: p.id, ...p.anchor }));
+    if (draft) list.push({ id: "draft", ...draft.anchor });
     return list;
   }, [pins, draft]);
   const anchorsRef = React.useRef(anchors);
 
-  /** Where every pin is now: elements move with scroll, resize and reload. */
-  const measure = React.useCallback(() => {
-    const doc = iframeRef.current?.contentDocument;
-    if (!doc?.body) return;
-    const next: Record<string, PinPosition> = {};
-    for (const [id, anchor] of anchorsRef.current) {
-      let el: Element | null = null;
-      try {
-        el = doc.querySelector(anchor.path);
-      } catch {
-        el = null;
-      }
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      next[id] = {
-        x: r.left + anchor.x * r.width,
-        y: r.top + anchor.y * r.height,
-        rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-      };
-    }
-    setPositions(next);
-  }, []);
-
+  // The picker measures pins itself and reports when they move (scroll,
+  // resize, a view change in the prototype, animation).
   React.useEffect(() => {
     anchorsRef.current = anchors;
-    measure();
-  }, [anchors, measure, width, height]);
+    connection.current?.setAnchors(anchors);
+  }, [anchors]);
+
+  const handleFrameMessage = React.useCallback((message: FrameMessage) => {
+    switch (message.type) {
+      case "ready":
+        connection.current?.setComment(pickModeRef.current);
+        connection.current?.setAnchors(anchorsRef.current);
+        break;
+      case "pointerdown":
+        // An open pin popover closes on a click inside the design too.
+        if (activePinRef.current) onActivatePinRef.current(null);
+        break;
+      case "hover":
+        setHover(pickModeRef.current ? message.hover : null);
+        break;
+      case "pick":
+        if (!pickModeRef.current) break;
+        setHover(null);
+        onPickRef.current(message.element, message.anchor);
+        break;
+      case "positions":
+        setPositions(message.positions);
+        break;
+    }
+  }, []);
+
+  const frameKey = `${documentKey}-${reloads}`;
 
   const attachDocument = React.useCallback(() => {
-    const doc = iframeRef.current?.contentDocument;
-    if (!doc?.body) return;
-    setCursor(doc, pickModeRef.current);
-    // The iframe has its own realm, so `instanceof Element` would be false.
-    const asElement = (target: EventTarget | null): Element | null =>
-      target && (target as Node).nodeType === Node.ELEMENT_NODE ? (target as Element) : null;
-    const isContent = (el: Element | null): el is Element =>
-      Boolean(el) && el !== doc.body && el !== doc.documentElement;
-    doc.addEventListener("mousemove", (e) => {
-      if (!pickModeRef.current) return;
-      const el = asElement(e.target);
-      if (!isContent(el)) return setHover(null);
-      const r = el.getBoundingClientRect();
-      setHover({ kind: toPickedElement(el).kind, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
-    });
-    doc.addEventListener("mouseleave", () => setHover(null));
-    doc.addEventListener("pointerdown", () => {
-      if (activePinRef.current) onActivatePinRef.current(null);
-    });
-    doc.addEventListener(
-      "click",
-      (e) => {
-        if (!pickModeRef.current) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const el = asElement(e.target);
-        if (!isContent(el)) return;
-        const r = el.getBoundingClientRect();
-        const clamp = (n: number) => Math.min(1, Math.max(0, n));
-        setHover(null);
-        onPickRef.current(toPickedElement(el), {
-          path: elementPath(el),
-          x: r.width > 0 ? clamp((e.clientX - r.left) / r.width) : 0.5,
-          y: r.height > 0 ? clamp((e.clientY - r.top) / r.height) : 0.5,
-        });
-      },
-      true
+    const frame = iframeRef.current;
+    if (!frame) return;
+    const key = frame.getAttribute("data-frame-key");
+    connection.current?.close();
+    connection.current = null;
+    setPositions({});
+    setHover(null);
+    // A second load of the same document is the design navigating its own
+    // frame (possibly to another site): that page never gets a port.
+    if (loadedKey.current === key) {
+      setFrameProblem("navigated");
+      return;
+    }
+    loadedKey.current = key;
+    setFrameProblem(null);
+    connection.current = connectDesignFrame(frame, handleFrameMessage, (stalled) =>
+      setFrameProblem((now) => (stalled ? "stalled" : now === "stalled" ? null : now))
     );
-    doc.addEventListener("scroll", measure, { capture: true, passive: true });
-    doc.defaultView?.addEventListener("resize", measure);
-    measure();
-  }, [measure]);
+  }, [handleFrameMessage]);
+
+  // Leaving the page (or showing another version): no port left open.
+  React.useEffect(
+    () => () => {
+      connection.current?.close();
+      connection.current = null;
+    },
+    [frameKey]
+  );
 
   const startResize = (edge: "right" | "bottom" | "corner") => (e: React.PointerEvent) => {
     e.preventDefault();
@@ -662,12 +660,14 @@ export function PreviewCanvas({
               style={{ width: width * scale, height: height * scale }}
             >
               <iframe
-                // A new document per version, pick mode and reload.
-                key={`${documentKey}-${reloads}`}
+                // A new document per version and reload.
+                key={frameKey}
+                data-frame-key={frameKey}
                 ref={iframeRef}
                 title="Design preview"
                 srcDoc={previewHtml}
-                sandbox="allow-same-origin"
+                // Opaque origin: scripts run, but never with `allow-same-origin`.
+                sandbox={DESIGN_FRAME_SANDBOX}
                 onLoad={attachDocument}
                 className={cn(
                   "absolute left-0 top-0 origin-top-left border-0 bg-white",
@@ -675,6 +675,28 @@ export function PreviewCanvas({
                 )}
                 style={{ width, height, transform: `scale(${scale})` }}
               />
+              {frameProblem && (
+                <div
+                  role="alert"
+                  className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background/90 p-6 text-center"
+                >
+                  <p className="max-w-[320px] text-sm leading-5 text-foreground">
+                    {frameProblem === "stalled"
+                      ? "This prototype stopped responding."
+                      : "This prototype left its page."}{" "}
+                    Reload it to start again.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setReloads((n) => n + 1)}
+                    className="h-8 rounded-[10px] px-3"
+                  >
+                    Reload preview
+                  </Button>
+                </div>
+              )}
               {pickMode && hover && (
                 <div
                   className="pointer-events-none absolute rounded-[2px] border border-brand-500 bg-brand-500/10"

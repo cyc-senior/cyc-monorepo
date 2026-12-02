@@ -1,3 +1,5 @@
+import { injectFrameGuards } from "./design-frame";
+
 /**
  * Prepares a generated design for an `<iframe srcdoc>` preview.
  *
@@ -8,10 +10,25 @@
  * - any other link (a page path, an external site) becomes `#`, with the
  *   original kept in `data-href` for the code view and the AI.
  * Forms cannot submit and popups cannot open: the iframe sandbox blocks them.
+ *
+ * `frameDocument` is the live (scripted) preview: the same document with the
+ * CSP and comment picker of `design-frame.ts` in front of the design's code.
  */
 export function designDocument(html: string): string {
+  return prepare(html, false);
+}
+
+export function frameDocument(html: string): string {
+  return prepare(html, true);
+}
+
+function prepare(html: string, live: boolean): string {
   if (typeof DOMParser === "undefined" || !html) return html;
   const doc = new DOMParser().parseFromString(html, "text/html");
+  if (!live) {
+    // Static copies (thumbnails) never run the design's code.
+    doc.querySelectorAll("script").forEach((script) => script.remove());
+  }
 
   doc.querySelectorAll("base").forEach((base) => base.remove());
   const base = doc.createElement("base");
@@ -48,6 +65,9 @@ export function designDocument(html: string): string {
         if (kids.length) shape.after(...kids);
       });
   });
+
+  // Last, so the CSP and the picker end up first in <head>, before <base>.
+  if (live) injectFrameGuards(doc);
 
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }
