@@ -2,6 +2,7 @@ import { checkHtml, fixContrast, HtmlContext } from '../check-html'
 import { quoteSelfClosing } from '../sanitize-html-design'
 import {
   applyUiKit,
+  moveUiKitFirst,
   normalizeKitMarkup,
   onColor,
   readableOnWhite,
@@ -22,19 +23,47 @@ const shadcn: HtmlContext = {
 }
 
 describe('applyUiKit', () => {
-  it('adds the kit stylesheet and font last in <head>, with the brand as tokens', () => {
+  it('adds the kit stylesheet and font before the design’s own CSS, with the brand as tokens', () => {
     const html = applyUiKit(page('<p>Hi</p>'), 'SHADCN', BRAND)
 
-    expect(html).toMatch(
-      /<style data-ui-kit="shadcn">[\s\S]*<\/style>\s*<\/head>/,
-    )
     expect(html).toContain('fonts.googleapis.com/css2?family=Inter')
     expect(html).toContain('--primary: #E8601C')
     expect(html).toContain('--brand-secondary: #1E2A5A')
-    // The model's own <style> stays and comes first.
-    expect(html.indexOf('main{display:grid')).toBeLessThan(
-      html.indexOf('data-ui-kit'),
+    // The kit is the base layer: the design's own rules come after it and
+    // win (a restyle the designer asked for), after the meta and title.
+    expect(html.indexOf('data-ui-kit')).toBeGreaterThan(html.indexOf('<title>'))
+    expect(html.indexOf('</style>')).toBeLessThan(
+      html.indexOf('main{display:grid'),
     )
+    expect(html.lastIndexOf('data-ui-kit')).toBeLessThan(
+      html.indexOf('main{display:grid'),
+    )
+  })
+
+  it('goes at the end of <head> when the design has no stylesheet there', () => {
+    const bare = page('<p>Hi</p>').replace(/<style>[\s\S]*?<\/style>/, '')
+
+    expect(applyUiKit(bare, 'MUI', BRAND)).toMatch(
+      /<style data-ui-kit="mui">[\s\S]*<\/style>\s*<\/head>/,
+    )
+  })
+
+  it('moves a saved design’s kit before its own CSS, unchanged and only once', () => {
+    const kitted = applyUiKit(page('<p>Hi</p>'), 'MUI', BRAND)
+    const block = kitted.match(
+      /<link\b[^>]*data-ui-kit[^>]*>\s*<style data-ui-kit[\s\S]*?<\/style>\s*/,
+    )![0]
+    // How designs were saved before: the kit last in <head>.
+    const old = stripUiKit(kitted).replace('</head>', `${block}</head>`)
+
+    const moved = moveUiKitFirst(old)
+
+    expect(moved.indexOf('data-ui-kit')).toBeLessThan(
+      moved.indexOf('main{display:grid'),
+    )
+    expect(moved).toContain(block)
+    expect(moveUiKitFirst(moved)).toBe(moved)
+    expect(moveUiKitFirst(page('<p>Hi</p>'))).toBe(page('<p>Hi</p>'))
   })
 
   it('replaces an existing kit instead of adding a second one', () => {

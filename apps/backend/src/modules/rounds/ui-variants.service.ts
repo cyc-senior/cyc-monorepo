@@ -11,6 +11,7 @@ import { inProject } from '../../common/scopes'
 import { Prisma } from '../../generated/prisma/client'
 import { PrismaService } from '../../prisma/prisma.service'
 import { checkHtml } from '../design/html/check-html'
+import { kitOverrides } from '../design/html/kit-overrides'
 import { accessibilityStandard } from '../generation/design-prompts'
 import {
   CreateUIVariantDto,
@@ -310,6 +311,13 @@ export class UIVariantsService {
   }
 
   private toDto({ stories, ...variant }: VariantWithStories): UIVariantDto {
-    return { ...variant, storyIds: stories.map(({ id }) => id) }
+    return {
+      ...variant,
+      storyIds: stories.map(({ id }) => id),
+      // Worked out from the HTML on read, so every design has it.
+      kitOverrides: variant.html
+        ? kitOverrides(variant.html, variant.uiLibrary)
+        : [],
+    }
   }
 }
