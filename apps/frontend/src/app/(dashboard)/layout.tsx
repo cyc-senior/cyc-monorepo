@@ -16,7 +16,7 @@ function WorkspaceRedirectGuard() {
   const router = useRouter();
   const { workspaces, isLoading: workspaceLoading } = useWorkspace();
   const isPreWorkspaceRoute =
-    pathname === "/first-run" || pathname === "/workspaces/new";
+    pathname === "/first-run" || pathname === "/workspaces/new" || pathname === "/admin/llm-jobs";
 
   useEffect(() => {
     if (!workspaceLoading) {
@@ -46,12 +46,13 @@ function DashboardSidebarWrapper({
 }) {
   const pathname = usePathname();
   const overlayOpen = overlayFor === pathname;
+  const { user } = useAuth();
   const { workspaces, isLoading: workspaceLoading } = useWorkspace();
 
   const hasNoWorkspace = !workspaceLoading && workspaces.length === 0;
   const isPreWorkspaceRoute =
     pathname === "/first-run" || pathname === "/workspaces/new";
-  const showSidebar = !hasNoWorkspace && !isPreWorkspaceRoute;
+  const showSidebar = user?.isPlatformAdmin || (!hasNoWorkspace && !isPreWorkspaceRoute);
 
   if (!showSidebar) return null;
   if (!rail) return <AppSidebar collapsed={collapsed} />;
@@ -176,12 +177,13 @@ function DashboardHeaderWrapper({
   onToggleSidebar: (pathname: string) => void;
 }) {
   const pathname = usePathname();
+  const { user } = useAuth();
   const { workspaces, isLoading: workspaceLoading } = useWorkspace();
 
   const hasNoWorkspace = !workspaceLoading && workspaces.length === 0;
   const isPreWorkspaceRoute =
     pathname === "/first-run" || pathname === "/workspaces/new";
-  const showSidebar = !hasNoWorkspace && !isPreWorkspaceRoute;
+  const showSidebar = user?.isPlatformAdmin || (!hasNoWorkspace && !isPreWorkspaceRoute);
 
   if (showSidebar) {
     return <SidebarHeader onToggleSidebar={() => onToggleSidebar(pathname)} />;

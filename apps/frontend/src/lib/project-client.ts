@@ -127,7 +127,7 @@ export interface UserStoryItem {
   acceptanceCriteria?: string | null;
   problemStatement?: string | null;
   draftPrompt?: Record<string, unknown> | null;
-  draftStatus?: "IDLE" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
+  draftStatus?: "IDLE" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   draftError?: string | null;
   status?: string;
   createdAt?: string;
@@ -456,10 +456,12 @@ export async function listReports(projectId: string): Promise<ReportItem[]> {
 }
 
 export async function listAuditLogs(
-  projectId: string
+  projectId: string,
+  signal?: AbortSignal
 ): Promise<AuditLogItem[]> {
   const res = await apiFetch<AuditLogItem[] | { data: AuditLogItem[] }>(
-    `/projects/${projectId}/audit-logs`
+    `/projects/${projectId}/audit-logs`,
+    { signal }
   );
   return Array.isArray(res) ? res : res.data || [];
 }

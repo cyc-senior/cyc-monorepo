@@ -61,10 +61,10 @@ describe('PromptDrafter', () => {
     acceptanceCriteria: null,
   } as unknown as UserStory
 
-  it('drafts with the analysis model, grounded in story defaults', async () => {
+  it('drafts with the shared model, grounded in story defaults', async () => {
     const llm = {
       configured: true,
-      analysisModel: 'analysis-model',
+      model: 'shared-model',
       structured: jest.fn(async (options: StructuredOptions) => {
         options.onThoughtDelta?.('Plan', 'Plan')
         return {
@@ -82,7 +82,7 @@ describe('PromptDrafter', () => {
     ).resolves.toEqual(answer)
 
     const options = llm.structured.mock.calls[0][0]
-    expect(options.model).toBe('analysis-model')
+    expect(drafter.model).toBe('shared-model')
     const user = JSON.parse(options.messages[1].content as string) as {
       defaults: { goal: string; mustUse: string }
     }

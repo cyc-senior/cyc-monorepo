@@ -106,6 +106,29 @@ export function useProjectOverview(projectId: string) {
     };
   }, [projectId, projectVersion]);
 
+  React.useEffect(() => {
+    if (project?.role !== "DESIGNER") return;
+    const abort = new AbortController();
+    let loading = false;
+    const timer = setInterval(async () => {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const logs = await listAuditLogs(projectId, abort.signal);
+        if (abort.signal.aborted) return;
+        setAuditLogs(logs);
+      } catch {
+        // Keep the last successful activity snapshot until the next refresh.
+      } finally {
+        loading = false;
+      }
+    }, 10_000);
+    return () => {
+      abort.abort();
+      clearInterval(timer);
+    };
+  }, [projectId, project?.role]);
+
   /** Shows (and caches) the project as returned by an update. */
   const projectUpdated = React.useCallback(
     (updated: ProjectDetails) => {

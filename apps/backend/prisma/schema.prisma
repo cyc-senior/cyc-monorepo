@@ -13,14 +13,15 @@ enum AuthProvider {
 }
 
 model User {
-  id            String   @id @default(uuid()) @db.Uuid
-  email         String   @unique
-  emailVerified Boolean  @default(false)
-  name          String?
-  image         String?
-  avatarKey     String?  @unique
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id              String   @id @default(uuid()) @db.Uuid
+  email           String   @unique
+  emailVerified   Boolean  @default(false)
+  isPlatformAdmin Boolean  @default(false)
+  name            String?
+  image           String?
+  avatarKey       String?  @unique
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   avatar        UserAvatar?
   accounts      Account[]
@@ -374,6 +375,7 @@ enum PromptDraftStatus {
   RUNNING
   SUCCEEDED
   FAILED
+  CANCELLED
 }
 
 model UserStory {
@@ -388,6 +390,7 @@ model UserStory {
   draftPrompt        Json?
   draftStatus        PromptDraftStatus @default(IDLE)
   draftError         String?
+  draftJobId         String?           @unique @db.Uuid
   status             UserStoryStatus   @default(DRAFT)
   /// Soft delete: hidden from the project (and its rounds from the design
   /// pages) but kept, so a recycle bin can restore it later.
@@ -402,10 +405,28 @@ model UserStory {
   variants   UIVariant[]        @relation("VariantStories")
   rounds     DesignRound[]
   personas   UserStoryPersona[]
+  draftJobs  PromptDraftJob[]   @relation("StoryPromptDraftJobs")
+  draftJob   PromptDraftJob?    @relation("CurrentPromptDraftJob", fields: [draftJobId], references: [id], onDelete: SetNull)
 
   @@index([projectId, deletedAt])
   @@index([generationId])
   @@map("user_stories")
+}
+
+model PromptDraftJob {
+  id         String              @id @default(uuid()) @db.Uuid
+  storyId    String              @db.Uuid
+  status     GenerationJobStatus @default(QUEUED)
+  modelName  String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime            @default(now())
+
+  story      UserStory  @relation("StoryPromptDraftJobs", fields: [storyId], references: [id], onDelete: Cascade)
+  currentFor UserStory? @relation("CurrentPromptDraftJob")
+
+  @@index([storyId, createdAt])
+  @@map("prompt_draft_jobs")
 }
 
 // ---------------------------------------------------------------------------

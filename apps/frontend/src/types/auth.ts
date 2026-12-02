@@ -2,6 +2,7 @@ export interface User {
   id: string;
   email: string;
   emailVerified: boolean;
+  isPlatformAdmin: boolean;
   name: string | null;
   image: string | null;
   createdAt: string;

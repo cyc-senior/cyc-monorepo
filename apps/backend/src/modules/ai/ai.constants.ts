@@ -17,9 +17,18 @@ export interface AiTaskJobData {
 
 export interface AiProgress {
   stage:
-    'started' | 'loading' | 'analysing' | 'drafting' | 'validating' | 'saving'
+    | 'started'
+    | 'loading'
+    | 'thinking'
+    | 'analysing'
+    | 'drafting'
+    | 'validating'
+    | 'saving'
   /** Characters of model output received so far. */
   receivedChars?: number
+  thoughtChars?: number
+  /** Live excerpt for the platform observer. */
+  thought?: string
   message?: string
 }
 

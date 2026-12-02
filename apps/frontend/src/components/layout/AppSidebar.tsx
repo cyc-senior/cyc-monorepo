@@ -39,6 +39,7 @@ import {
   Add01Icon,
   UserAdd01Icon,
   Tick02Icon,
+  Shield01Icon,
 } from "@hugeicons/core-free-icons";
 import { getWorkspaceInitials } from "@/lib/utils";
 
@@ -94,6 +95,16 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
             href: "/reports",
             icon: Analytics01Icon,
             active: pathname.startsWith("/reports"),
+          },
+        ]
+      : []),
+    ...(user?.isPlatformAdmin
+      ? [
+          {
+            title: "Admin portal",
+            href: "/admin/llm-jobs",
+            icon: Shield01Icon,
+            active: pathname.startsWith("/admin/"),
           },
         ]
       : []),
@@ -205,6 +216,7 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
                 <TooltipTrigger asChild>
                   <Link
                     href={item.href}
+                    aria-current={item.active ? "page" : undefined}
                     className={`size-8 flex items-center justify-center rounded-md transition-colors ${
                       item.active
                         ? "bg-sidebar-accent text-sidebar-accent-foreground"
@@ -414,6 +426,7 @@ export function AppSidebar({ collapsed = false }: AppSidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={item.active ? "page" : undefined}
                   className={`flex h-8 items-center gap-2 px-2 rounded-md text-sm transition-colors ${
                     item.active
                       ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"

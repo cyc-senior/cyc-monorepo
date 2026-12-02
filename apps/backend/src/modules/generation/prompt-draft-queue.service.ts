@@ -29,21 +29,8 @@ export class PromptDraftQueue {
     )
   }
 
-  /**
-   * Queues a prompt-drafting job for `data.storyId`. Uses a deterministic jobId
-   * so concurrent requests never enqueue duplicates for the same story.
-   */
-  async enqueue(data: PromptDraftJobData, force = false): Promise<void> {
-    const jobId = promptDraftJobId(data.storyId)
-    if (force) {
-      const existing = await this.queue.getJob(jobId).catch(() => undefined)
-      if (
-        existing &&
-        ((await existing.isCompleted()) || (await existing.isFailed()))
-      ) {
-        await existing.remove().catch(() => undefined)
-      }
-    }
+  async enqueue(data: PromptDraftJobData & { runId: string }): Promise<void> {
+    const jobId = promptDraftJobId(data.runId)
 
     let timer: NodeJS.Timeout | undefined
     try {
@@ -63,9 +50,9 @@ export class PromptDraftQueue {
   }
 
   /** Latest progress reported by an active prompt-draft job in Redis, if any. */
-  async latestProgress(storyId: string): Promise<PromptDraftProgress | null> {
+  async latestProgress(runId: string): Promise<PromptDraftProgress | null> {
     const job = await this.queue
-      .getJob(promptDraftJobId(storyId))
+      .getJob(promptDraftJobId(runId))
       .catch(() => undefined)
     if (!job) {
       return null

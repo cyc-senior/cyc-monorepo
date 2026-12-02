@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service'
 import { AccessService } from '../access/access.service'
 import { can, Permission } from '../access/permissions'
 import { LlmNotConfiguredError } from '../generation/llm-not-configured.error'
+import { LlmClient } from '../generation/llm.client'
 import {
   AI_TASK_QUEUE,
   AI_TASK_TIMEOUT_MS,
@@ -23,7 +24,7 @@ import { AnalysisInputItem, FeedbackAnalyzer } from './feedback-analyzer'
 import { StoryDraftInput, StoryDrafter } from './story-drafter'
 
 /** While running, check this often whether the task was cancelled. */
-const CANCEL_POLL_MS = 3_000
+const CANCEL_POLL_MS = 1_000
 /** Streamed progress is relayed at most this often. */
 const PROGRESS_THROTTLE_MS = 1_000
 
@@ -52,6 +53,7 @@ export class AiTaskProcessor
     private readonly queue: AiTaskQueue,
     private readonly access: AccessService,
     private readonly config: ConfigService<EnvironmentVariables, true>,
+    private readonly llm: LlmClient,
   ) {
     super()
   }
@@ -130,15 +132,7 @@ export class AiTaskProcessor
 
       return
     }
-    const claimed = await this.prisma.feedbackAnalysis.updateMany({
-      where: { id, status: { in: ['QUEUED', 'RUNNING'] } },
-      data: {
-        status: 'RUNNING',
-        startedAt: row.startedAt ?? new Date(),
-        error: null,
-      },
-    })
-    if (claimed.count === 0) {
+    if (!(await this.claim(job.data, projectId, row.startedAt))) {
       return // cancelled (or finished) before it ran
     }
     await this.cache.invalidate(projectId)
@@ -185,6 +179,7 @@ export class AiTaskProcessor
         if (done.count === 0) {
           throw new UnrecoverableError('Cancelled.')
         }
+        await this.recordActivity(tx, job.data, projectId, 'complete')
         if ((await tx.feedbackTheme.count({ where: { analysisId: id } })) > 0) {
           return // a previous attempt already saved them
         }
@@ -309,15 +304,7 @@ export class AiTaskProcessor
 
       return
     }
-    const claimed = await this.prisma.storyGeneration.updateMany({
-      where: { id, status: { in: ['QUEUED', 'RUNNING'] } },
-      data: {
-        status: 'RUNNING',
-        startedAt: row.startedAt ?? new Date(),
-        error: null,
-      },
-    })
-    if (claimed.count === 0) {
+    if (!(await this.claim(job.data, projectId, row.startedAt))) {
       return
     }
     await this.cache.invalidate(projectId)
@@ -351,6 +338,7 @@ export class AiTaskProcessor
         if (done.count === 0) {
           throw new UnrecoverableError('Cancelled.')
         }
+        await this.recordActivity(tx, job.data, projectId, 'complete')
         if ((await tx.userStory.count({ where: { generationId: id } })) > 0) {
           return // a previous attempt already saved them
         }
@@ -387,6 +375,52 @@ export class AiTaskProcessor
   // Shared
   // -------------------------------------------------------------------------
 
+  private async claim(
+    job: AiTaskJobData,
+    projectId: string,
+    startedAt: Date | null,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const where = {
+        id: job.id,
+        status: { in: ['QUEUED', 'RUNNING'] as ('QUEUED' | 'RUNNING')[] },
+      }
+      const data = {
+        status: 'RUNNING' as const,
+        startedAt: startedAt ?? new Date(),
+        error: null,
+        modelName: this.llm.model,
+        modelProvider: this.llm.provider,
+      }
+      const claimed =
+        job.kind === 'feedback-analysis'
+          ? await tx.feedbackAnalysis.updateMany({ where, data })
+          : await tx.storyGeneration.updateMany({ where, data })
+      if (claimed.count && !startedAt) {
+        await this.recordActivity(tx, job, projectId, 'start')
+      }
+      return claimed.count > 0
+    })
+  }
+
+  private async recordActivity(
+    tx: Prisma.TransactionClient,
+    job: AiTaskJobData,
+    projectId: string,
+    phase: 'start' | 'complete' | 'fail',
+  ): Promise<void> {
+    const entityType =
+      job.kind === 'feedback-analysis' ? 'FeedbackAnalysis' : 'StoryGeneration'
+    await tx.auditLog.create({
+      data: {
+        projectId,
+        action: `${entityType}.${phase}`,
+        entityType,
+        entityId: job.id,
+      },
+    })
+  }
+
   /** A queued task runs with its requester's rights *now*, not when it was queued. */
   private async mayRun(
     requesterId: string | null,
@@ -412,18 +446,22 @@ export class AiTaskProcessor
     }, CANCEL_POLL_MS)
     const timeout = AbortSignal.timeout(AI_TASK_TIMEOUT_MS)
     let lastSent = 0
+    let lastStage: AiProgress['stage'] | undefined
 
     return {
       signal: AbortSignal.any([abort.signal, timeout]),
       progress: (progress: AiProgress) => {
         const now = Date.now()
         if (
-          progress.receivedChars !== undefined &&
+          progress.stage === lastStage &&
+          (progress.receivedChars !== undefined ||
+            progress.thoughtChars !== undefined) &&
           now - lastSent < PROGRESS_THROTTLE_MS
         ) {
           return
         }
         lastSent = now
+        lastStage = progress.stage
         void job.updateProgress(progress).catch(() => undefined)
       },
       /** Cancelled by a person (a timeout is a transient failure, not a cancellation). */
@@ -470,14 +508,18 @@ export class AiTaskProcessor
       }),
     )
     // Only a RUNNING row is ours to change; a cancelled one stays cancelled.
-    const delegate = this.prisma[table] as unknown as {
-      updateMany: (args: unknown) => Promise<unknown>
-    }
-    await delegate.updateMany({
-      where: { id, status: 'RUNNING' },
-      data: final
-        ? { status: 'FAILED', error: message, finishedAt: new Date() }
-        : { status: 'QUEUED', error: `Retrying after: ${message}` },
+    await this.prisma.$transaction(async (tx) => {
+      const where = { id, status: 'RUNNING' as const }
+      const data = final
+        ? { status: 'FAILED' as const, error: message, finishedAt: new Date() }
+        : { status: 'QUEUED' as const, error: `Retrying after: ${message}` }
+      const changed =
+        table === 'feedbackAnalysis'
+          ? await tx.feedbackAnalysis.updateMany({ where, data })
+          : await tx.storyGeneration.updateMany({ where, data })
+      if (changed.count && final && !cancelled) {
+        await this.recordActivity(tx, job.data, projectId, 'fail')
+      }
     })
     await this.cache.invalidate(projectId)
   }

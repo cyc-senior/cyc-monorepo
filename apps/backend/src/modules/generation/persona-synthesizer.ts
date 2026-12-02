@@ -28,7 +28,7 @@ const PERSONA_JSON_SCHEMA = llmJsonSchema(personaSchema)
 
 /**
  * Persona Artifact synthesis: turns the designer's prompt (and the project
- * context) into a user persona with the text model (`LLM_ANALYSIS_MODEL`).
+ * context) into a user persona.
  * The answer is validated before it is saved as a project persona.
  */
 @Injectable()
@@ -51,7 +51,6 @@ export class PersonaSynthesizer {
       messages: personaConversation(input),
       schemaName: 'user_persona',
       schema: PERSONA_JSON_SCHEMA,
-      model: this.llm.analysisModel,
       temperature: 0.5,
       signal,
       onThoughtDelta: (_chunk, totalThought) => {
@@ -74,9 +73,7 @@ export class PersonaSynthesizer {
         `The persona did not match the schema (${parsed.error.issues[0]?.message ?? 'invalid'}); retrying.`,
       )
     }
-    this.logger.log(
-      logEvent('persona.synthesized', { model: this.llm.analysisModel }),
-    )
+    this.logger.log(logEvent('persona.synthesized', { model: this.llm.model }))
 
     return {
       persona: {

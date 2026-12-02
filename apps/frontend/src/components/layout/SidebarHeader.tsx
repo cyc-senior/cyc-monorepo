@@ -56,6 +56,9 @@ export function SidebarHeader({ onToggleSidebar }: SidebarHeaderProps) {
     if (pathname === "/reports") {
       return [{ label: "Reports" }];
     }
+    if (pathname === "/admin/llm-jobs") {
+      return [{ label: "LLM jobs" }];
+    }
 
     // Project sub-routes: /projects/[projectId]/...
     const projectMatch = pathname.match(/^\/projects\/([a-zA-Z0-9-]+)(\/.*)?$/);

@@ -54,6 +54,7 @@ import { PromptDrafter } from './prompt-drafter'
     PromptDraftEvents,
   ],
   exports: [
+    BullModule,
     GenerationQueue,
     GenerationEvents,
     PromptDraftQueue,

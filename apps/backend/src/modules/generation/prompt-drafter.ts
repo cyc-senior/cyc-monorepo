@@ -150,8 +150,7 @@ export function draftPromptConversation({
 }
 
 /**
- * Drafts the structured A/B prompt for a user story with the text model
- * (`LLM_ANALYSIS_MODEL`). The answer is validated before it is returned.
+ * Drafts a structured A/B prompt for a user story and validates the answer.
  */
 @Injectable()
 export class PromptDrafter {
@@ -159,6 +158,10 @@ export class PromptDrafter {
 
   get configured(): boolean {
     return this.llm.configured
+  }
+
+  get model(): string {
+    return this.llm.model
   }
 
   async draft(
@@ -170,7 +173,6 @@ export class PromptDrafter {
       schemaName: 'StructuredPromptReview',
       schema: DRAFT_PROMPT_JSON_SCHEMA,
       signal: hooks.signal,
-      model: this.llm.analysisModel,
       messages: draftPromptConversation(input),
       onThoughtDelta: (_chunk, totalThought) => hooks.onThought?.(totalThought),
       onDelta: (receivedChars) => hooks.onDelta?.(receivedChars),

@@ -143,6 +143,13 @@ export function useDraftPrompt(
           return;
         }
 
+        if (!refresh && storyData.draftStatus === "CANCELLED") {
+          setError(storyData.draftError ?? "Prompt drafting was cancelled.");
+          setIsLoading(false);
+          setBackendStatus(null);
+          return;
+        }
+
         if (storyData.draftStatus === "QUEUED" || storyData.draftStatus === "RUNNING") {
           setBackendStatus("Resuming AI prompt draft...");
           try {

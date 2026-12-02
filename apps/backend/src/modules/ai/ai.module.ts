@@ -42,5 +42,6 @@ import { ThemesService } from './themes.service'
     ThemesService,
     StoryGenerationService,
   ],
+  exports: [BullModule],
 })
 export class AiModule {}

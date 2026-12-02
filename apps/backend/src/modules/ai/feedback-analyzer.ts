@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common'
 import { redactPii } from '../../common/pii'
 import { logEvent } from '../../common/logging/log-event'
 import { LlmClient, LlmMessage } from '../generation/llm.client'
+import { thoughtTail } from '../generation/generation.constants'
 import {
   AnalysisResult,
   analysisJsonSchema,
@@ -80,9 +81,14 @@ export class FeedbackAnalyzer {
       messages,
       schemaName: 'feedback_analysis',
       schema: analysisJsonSchema,
-      model: this.llm.analysisModel,
       temperature: 0.2,
       signal: hooks.signal,
+      onThoughtDelta: (_chunk, thought) =>
+        hooks.progress?.({
+          stage: 'thinking',
+          thought: thoughtTail(thought),
+          thoughtChars: thought.length,
+        }),
       onDelta: (receivedChars) =>
         hooks.progress?.({ stage: 'analysing', receivedChars }),
     })

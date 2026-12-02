@@ -96,6 +96,22 @@ describe('LlmClient', () => {
     ).rejects.toBeInstanceOf(LlmAbortedError)
   })
 
+  it('sends the configured reasoning effort when thinking is enabled', async () => {
+    const client = new LlmClient(
+      config({
+        LLM_DISABLE_THINKING: false,
+        LLM_REASONING_EFFORT: 'medium',
+      }),
+    )
+    const create = withStream(client, [delta('{}', 'stop')])
+
+    await client.structured(request)
+
+    const [body] = create.mock.calls[0] as unknown as [Record<string, unknown>]
+    expect(body.reasoning_effort).toBe('medium')
+    expect(body.chat_template_kwargs).toBeUndefined()
+  })
+
   it('refuses to run without an endpoint and key', async () => {
     const client = new LlmClient(config({ LLM_API_KEY: undefined }))
 

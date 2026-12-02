@@ -111,6 +111,7 @@ export class UsersController {
       id: user.id,
       email: user.email,
       emailVerified: user.emailVerified,
+      isPlatformAdmin: user.isPlatformAdmin,
       name: user.name,
       image: user.image,
       createdAt: user.createdAt,

@@ -17,8 +17,13 @@ async function main() {
     const email = adminEmail()
     const admin = await app.get(PrismaService).user.upsert({
       where: { email },
-      update: {},
-      create: { email, emailVerified: true, name: 'Admin' },
+      update: { isPlatformAdmin: true },
+      create: {
+        email,
+        emailVerified: true,
+        name: 'Admin',
+        isPlatformAdmin: true,
+      },
     })
     process.stdout.write(`Admin user ready: ${admin.email} (${admin.id})\n`)
   } finally {

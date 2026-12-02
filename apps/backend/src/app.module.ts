@@ -15,6 +15,7 @@ import { logEvent } from './common/logging/log-event'
 import { RequestLoggerMiddleware } from './common/logging/request-logger.middleware'
 import { validateEnv } from './config/env.validation'
 import { AccessModule } from './modules/access/access.module'
+import { AdminModule } from './modules/admin/admin.module'
 import { AiModule } from './modules/ai/ai.module'
 import { AuditModule } from './modules/audit/audit.module'
 import { AuthModule } from './modules/auth/auth.module'
@@ -51,6 +52,7 @@ import { PrismaModule } from './prisma/prisma.module'
     IterationModule,
     TestingModule,
     AiModule,
+    AdminModule,
     StakeholdersModule,
   ],
   providers: [

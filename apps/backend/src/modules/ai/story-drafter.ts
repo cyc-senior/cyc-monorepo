@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 
 import { LlmClient, LlmMessage } from '../generation/llm.client'
+import { thoughtTail } from '../generation/generation.constants'
 import {
   storiesJsonSchema,
   storiesResultSchema,
@@ -54,9 +55,14 @@ export class StoryDrafter {
       messages: this.messages(input),
       schemaName: 'user_stories',
       schema: storiesJsonSchema,
-      model: this.llm.analysisModel,
       temperature: 0.6,
       signal: hooks.signal,
+      onThoughtDelta: (_chunk, thought) =>
+        hooks.progress?.({
+          stage: 'thinking',
+          thought: thoughtTail(thought),
+          thoughtChars: thought.length,
+        }),
       onDelta: (receivedChars) =>
         hooks.progress?.({ stage: 'drafting', receivedChars }),
     })

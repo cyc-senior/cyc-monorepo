@@ -122,6 +122,12 @@ export class EnvironmentVariables {
   @IsNotEmpty()
   LLM_MODEL: string = 'qwen3.8-27b'
 
+  /** Optional provider-supported Chat Completions reasoning effort. */
+  @IsOptional()
+  @IsIn(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
+  LLM_REASONING_EFFORT?:
+    'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+
   /** Per LLM request. */
   @IsInt()
   @Min(1000)
@@ -187,12 +193,6 @@ export class EnvironmentVariables {
   @EnvBoolean()
   @IsBoolean()
   SWAGGER_ENABLED?: boolean
-
-  /** Model for feedback analysis and story drafting (proposal: qwen3.8-27b). */
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  LLM_ANALYSIS_MODEL?: string
 
   /** Generation jobs one worker runs at once. */
   @IsInt()
