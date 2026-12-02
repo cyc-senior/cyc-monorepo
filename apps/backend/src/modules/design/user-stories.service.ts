@@ -120,7 +120,9 @@ export class UserStoriesService {
     projectId: string,
     personaIds: string[] | undefined,
   ): Promise<Array<{ personaId: string }> | undefined> {
-    if (personaIds === undefined) return undefined
+    if (personaIds === undefined) {
+      return undefined
+    }
     const unique = [...new Set(personaIds)]
     if (unique.length > 0) {
       const found = await this.prisma.userPersona.count({
@@ -158,7 +160,9 @@ export class UserStoriesService {
         where: { id },
         data: {
           ...rest,
-          ...(personas ? { personas: { deleteMany: {}, create: personas } } : {}),
+          ...(personas
+            ? { personas: { deleteMany: {}, create: personas } }
+            : {}),
           ...(draftPrompt === undefined
             ? {}
             : {

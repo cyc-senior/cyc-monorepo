@@ -499,7 +499,9 @@ export class DesignGenerationProcessor
                   thinkingMs += now - thinkingSince
                   thinkingSince = null
                 }
-                if (progress.stage === 'thinking') thinkingSince = now
+                if (progress.stage === 'thinking') {
+                  thinkingSince = now
+                }
               }
               if (
                 !isStageChange &&
@@ -531,7 +533,9 @@ export class DesignGenerationProcessor
       }
       result = { ...result, usage: spent, attempts }
       const finishedAt = Date.now()
-      if (thinkingSince !== null) thinkingMs += finishedAt - thinkingSince
+      if (thinkingSince !== null) {
+        thinkingMs += finishedAt - thinkingSince
+      }
       results.push({
         ...result,
         timing: { thinkingMs, durationMs: finishedAt - variantStartedAt },
@@ -607,8 +611,11 @@ export class DesignGenerationProcessor
       variants: summary,
     } as Prisma.InputJsonObject
     const passed = results.filter(
-      (r): r is Extract<VariantResult, { passed: true }> & { timing: VariantTiming } =>
-        r.passed,
+      (
+        r,
+      ): r is Extract<VariantResult, { passed: true }> & {
+        timing: VariantTiming
+      } => r.passed,
     )
     if (passed.length === 0) {
       // Keep the per-variant issues; fail() then marks the job FAILED.
