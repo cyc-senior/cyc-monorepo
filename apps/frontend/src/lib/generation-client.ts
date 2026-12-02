@@ -16,7 +16,9 @@ export type GenerationStage =
   | "generating"
   | "checking"
   | "repairing"
-  | "saving";
+  | "saving"
+  /** One design was saved (`variantId`): it can be opened now. */
+  | "saved";
 
 /** Live progress sent over SSE while a job runs. */
 export interface GenerationProgress {
@@ -29,8 +31,52 @@ export interface GenerationProgress {
   thoughtChars?: number;
   /** Live reasoning or thinking text emitted by the model. */
   thought?: string;
+  /** When work on this variant started (server epoch ms). */
+  startedAt?: number;
+  /** The design saved (stage `saved`). */
+  variantId?: string;
   /** Errors found by the last check. */
   errors?: number;
+  /** Which attempt at the job this is, from 1 (stage `started`). */
+  run?: number;
+}
+
+/** A UI kit component a design restyles: it no longer follows the kit there. */
+export interface KitOverride {
+  /** Readable name, e.g. "List item button". */
+  component: string;
+  /** Visual properties changed, e.g. ["border", "border-radius"]. */
+  properties: string[];
+  /** Text in the restyled elements' markup (`MuiCard-`, `data-slot="card"`). */
+  match: string;
+}
+
+/** The selected UI kit's name as designers know it. */
+export function kitName(uiLibrary: string | undefined): string {
+  return uiLibrary === "SHADCN" ? "shadcn/ui" : uiLibrary === "MUI" ? "MUI" : "UI kit";
+}
+
+/**
+ * What `next` restyles that `base` did not: new components, or new
+ * properties of ones already restyled. A refinement reports only these.
+ */
+export function addedOverrides(next: KitOverride[] = [], base: KitOverride[] = []): KitOverride[] {
+  return next.flatMap((override) => {
+    const before = base.find((b) => b.component === override.component);
+    const properties = override.properties.filter((p) => !before?.properties.includes(p));
+    return properties.length ? [{ ...override, properties }] : [];
+  });
+}
+
+/** One attempt at a job: the queue retries failed jobs and re-runs lost ones. */
+export interface JobRun {
+  attempt: number;
+  /** Server epoch ms. */
+  startedAt: number;
+  /** Server epoch ms; missing while it runs. */
+  endedAt?: number;
+  /** Why it stopped; missing when it finished. */
+  error?: string;
 }
 
 /** What the prompt template used; only the fields the UI reads. */
@@ -62,6 +108,10 @@ export interface GenerationOutputVariant {
   durationMs?: number;
   /** Real completion tokens billed for this design. */
   completionTokens?: number;
+  /** When work on this design started (server epoch ms; newer jobs only). */
+  startedAt?: number;
+  /** The design saved from it, if it passed (newer jobs only). */
+  variantId?: string;
 }
 
 export interface GenerationJob {
@@ -76,6 +126,10 @@ export interface GenerationJob {
   outputMetadata: {
     variants?: GenerationOutputVariant[];
     personaThought?: string;
+    /** The design being made right now, while the job runs. */
+    current?: { variant: number; startedAt: number };
+    /** Each attempt at the job (a retry is a new one), oldest first. */
+    runs?: JobRun[];
   } | null;
   error: string | null;
   startedAt: string | null;
@@ -95,6 +149,10 @@ export interface UIVariant {
   /** Sanitized, script-free HTML document. */
   html: string | null;
   storyIds: string[];
+  /** The design system the design uses ("MUI", "SHADCN"). */
+  uiLibrary?: string;
+  /** Kit components this design restyles (it no longer follows the kit there). */
+  kitOverrides?: KitOverride[];
   createdAt: string;
 }
 
@@ -257,7 +315,11 @@ export interface JobSnapshot {
   jobId: string;
   status: GenerationJobStatus;
   error: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
   variantIds: string[];
+  /** Server clock when this was sent (epoch ms), to correct timers. */
+  serverNow?: number;
 }
 
 const FINAL_EVENTS = new Set(["completed", "failed", "cancelled"]);

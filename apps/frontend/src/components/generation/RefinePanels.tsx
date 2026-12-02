@@ -17,13 +17,13 @@ import { FieldError } from "@/components/ui/form-field";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import {
+  Alert02Icon,
   ArrowUp02Icon,
   BracketsIcon,
   Cancel01Icon,
   CodeIcon,
   CommentAdd01Icon,
-  Loading02Icon,
-  Loading03Icon,
+  Loading03Icon
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
 import {
@@ -33,6 +33,9 @@ import {
   formatHtml,
 } from "./html-components";
 import { kitComponentCode } from "./kit-code";
+import { Elapsed } from "./Elapsed";
+import { ChatText } from "./ChatText";
+import { kitName, type KitOverride } from "@/lib/generation-client";
 import {
   DesignVersion,
   PinnedComment,
@@ -99,17 +102,91 @@ export function ComponentCode({ component }: { component: DesignComponent }) {
 /* Components bento                                                    */
 /* ------------------------------------------------------------------ */
 
+/** A component's mini preview, with a spinner until its document loads. */
+function ComponentPreview({ title, srcDoc }: { title: string; srcDoc: string }) {
+  const [loaded, setLoaded] = React.useState(false);
+  return (
+    <>
+      <iframe
+        title={title}
+        srcDoc={srcDoc}
+        sandbox=""
+        tabIndex={-1}
+        onLoad={() => setLoaded(true)}
+        className="pointer-events-none absolute left-0 top-0 h-[200%] w-[200%] origin-top-left scale-50 border-0"
+      />
+      {!loaded && (
+        <div className="absolute inset-0 flex items-center justify-center bg-card" aria-hidden="true">
+          <HugeIcon icon={Loading03Icon} size={16} className="animate-spin text-muted-foreground" />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** "Off-kit" tag for something that restyles UI kit components; nothing otherwise. */
+export function OffKitBadge({
+  overrides,
+  uiLibrary,
+}: {
+  overrides?: KitOverride[];
+  uiLibrary?: string;
+}) {
+  if (!overrides?.length) return null;
+  const details = overrides.map((o) => `${o.component} (${o.properties.join(", ")})`).join("; ");
+  return (
+    <span
+      title={`Not in the ${kitName(uiLibrary)} kit: ${details}`}
+      className="shrink-0 rounded-[4px] border border-amber-300 bg-amber-50 px-1.5 py-px text-xs font-normal leading-4 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+    >
+      Off-kit
+    </span>
+  );
+}
+
 export function ComponentsBento({
   designHtml,
   components,
   selectedId,
   onSelect,
+  loading = false,
+  kitOverrides = [],
+  uiLibrary,
 }: {
   designHtml: string;
   components: DesignComponent[];
   selectedId: string | null;
   onSelect: (component: DesignComponent) => void;
+  /** Still finding the components of the design. */
+  loading?: boolean;
+  /** Kit components the design restyles: components holding them are tagged. */
+  kitOverrides?: KitOverride[];
+  uiLibrary?: string;
 }) {
+  if (loading) {
+    return (
+      <div
+        role="status"
+        className="min-h-0 flex-1 overflow-hidden rounded-[14px] bg-muted-foreground p-4"
+      >
+        <span className="sr-only">Finding the components of this design…</span>
+        <div className="grid grid-cols-3 gap-3" aria-hidden="true">
+          {[true, false, false, false, false].map((wide, i) => (
+            <div
+              key={i}
+              className={cn(
+                "flex animate-pulse flex-col gap-2.5 rounded-[12px] border border-border bg-card p-3",
+                wide && "col-span-2 row-span-2"
+              )}
+            >
+              <div className={cn("w-full rounded-[8px] bg-muted", wide ? "h-[196px]" : "h-[80px]")} />
+              <div className="h-4 w-2/3 rounded bg-muted" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
   if (components.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center rounded-[14px] bg-muted-foreground p-4 text-sm text-white">
@@ -140,18 +217,19 @@ export function ComponentsBento({
                   component.wide ? "h-[196px]" : "h-[80px]"
                 )}
               >
-                <iframe
+                <ComponentPreview
                   title={`${component.name} preview`}
                   srcDoc={componentDocument(designHtml, component)}
-                  sandbox=""
-                  tabIndex={-1}
-                  className="pointer-events-none absolute left-0 top-0 h-[200%] w-[200%] origin-top-left scale-50 border-0"
                 />
               </div>
               <div className="flex w-full items-center gap-2">
                 <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                   {component.name}
                 </p>
+                <OffKitBadge
+                  overrides={kitOverrides.filter((o) => component.html.includes(o.match))}
+                  uiLibrary={uiLibrary}
+                />
                 <span className="shrink-0 rounded-[4px] bg-brand-500 px-1.5 py-px text-xs leading-4 text-white">
                   {component.type}
                 </span>
@@ -172,10 +250,26 @@ export interface ChatMessage {
   id: string;
   role: "ai" | "you";
   text: string;
+  /** Bold first line of an AI reply (e.g. "Done in A v4"); `text` follows it. */
+  title?: string;
+  /** A caution under the reply, e.g. a change that leaves the UI kit. */
+  warning?: { title: string; items: string[]; note?: string };
   elementKind?: string;
   pending?: boolean;
-  /** A follow-up the designer can start from this message. */
-  action?: { id: string; label: string };
+  /** Something went wrong: shown in the error color. */
+  error?: boolean;
+  /** Elapsed time: counts up while `endedAt` is unknown (server epoch ms). */
+  timer?: { startedAt: number; endedAt?: number | null; offset?: number; label?: string };
+  /** Steps behind the message (a build trace), under its text. */
+  detail?: React.ReactNode;
+  /** Follow-ups the designer can start from this message. */
+  actions?: Array<{
+    id: string;
+    label: string;
+    variant?: "outline" | "ghost";
+    /** Usable while a generation runs (e.g. cancelling it). */
+    whileBusy?: boolean;
+  }>;
 }
 
 function AiMark() {
@@ -264,32 +358,75 @@ export function ChatPanel({
             <div key={m.id} className="flex items-start gap-2">
               <AiMark />
               <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
-                {m.pending ? (
-                  // Live refinement stage, shown like the generation trace.
-                  <Trace>
-                    <div>
-                      <TraceLine status="running">
-                        <TraceIcon>
-                          <HugeIcon icon={Loading03Icon} size={16} className="animate-spin" />
-                        </TraceIcon>
-                        <TraceTitle>{m.text}</TraceTitle>
-                      </TraceLine>
+                <div className="flex w-full min-w-0 items-start gap-2">
+                  {m.pending ? (
+                    // Live generation stage, shown like the generation trace.
+                    <Trace className="min-w-0 flex-1">
+                      <div>
+                        <TraceLine status="running">
+                          <TraceIcon>
+                            <HugeIcon icon={Loading03Icon} size={16} className="animate-spin" />
+                          </TraceIcon>
+                          <TraceTitle>{m.text}</TraceTitle>
+                        </TraceLine>
+                      </div>
+                    </Trace>
+                  ) : (
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 flex-col gap-1.5 text-sm leading-5",
+                        m.error ? "text-destructive" : "text-foreground"
+                      )}
+                    >
+                      {m.title && <p className="font-medium">{m.title}</p>}
+                      {m.text && <ChatText text={m.text} listify={Boolean(m.title)} />}
                     </div>
-                  </Trace>
-                ) : (
-                  <p className="text-sm leading-5 text-foreground">{m.text}</p>
-                )}
-                {m.action && onAction && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={disabled || sending}
-                    onClick={() => onAction(m.action!.id)}
-                    className="h-7 rounded-[10px] px-2.5 text-xs"
+                  )}
+                  {m.timer && (
+                    <span className="mt-0.5 flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                      {m.timer.label}
+                      <Elapsed
+                        since={m.timer.startedAt}
+                        until={m.timer.endedAt}
+                        offset={m.timer.offset}
+                      />
+                    </span>
+                  )}
+                </div>
+                {m.warning && (
+                  <div
+                    role="note"
+                    className="flex w-full min-w-0 gap-2 rounded-[10px] border border-amber-300 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
                   >
-                    {m.action.label}
-                  </Button>
+                    <HugeIcon icon={Alert02Icon} size={16} className="mt-0.5 shrink-0" />
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <p className="font-medium">{m.warning.title}</p>
+                      <ul className="flex list-disc flex-col gap-0.5 pl-4">
+                        {m.warning.items.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                      {m.warning.note && <p className="text-xs leading-4 opacity-80">{m.warning.note}</p>}
+                    </div>
+                  </div>
+                )}
+                {m.detail && <div className="w-full min-w-0">{m.detail}</div>}
+                {m.actions && onAction && (
+                  <div className="flex flex-wrap gap-2">
+                    {m.actions.map((action) => (
+                      <Button
+                        key={action.id}
+                        type="button"
+                        variant={action.variant ?? "outline"}
+                        size="sm"
+                        disabled={sending || (disabled && !action.whileBusy)}
+                        onClick={() => onAction(action.id)}
+                        className="h-7 rounded-[10px] px-2.5 text-xs"
+                      >
+                        {action.label}
+                      </Button>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
@@ -424,7 +561,7 @@ export function ChatPanel({
             )}
           >
             {pins.length > 0 && <span>Send ({pins.length})</span>}
-            <HugeIcon icon={sending ? Loading02Icon : ArrowUp02Icon} size={16} className={cn(sending && "animate-spin")} />
+            <HugeIcon icon={sending ? Loading03Icon : ArrowUp02Icon} size={16} className={cn(sending && "animate-spin")} />
           </Button>
         </div>
       </div>
@@ -474,9 +611,10 @@ export function VersionsPanel({
               {version.label}
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="text-sm font-medium leading-5 text-card-foreground">
+              <span className="flex items-center gap-1.5 text-sm font-medium leading-5 text-card-foreground">
                 {versionName(version)}
                 {version.isCurrent && " (current)"}
+                <OffKitBadge overrides={version.variant.kitOverrides} uiLibrary={version.variant.uiLibrary} />
               </span>
               <span className="text-sm leading-5 text-muted-foreground">
                 <span className="line-clamp-2">{summaries[version.variant.id]}</span>

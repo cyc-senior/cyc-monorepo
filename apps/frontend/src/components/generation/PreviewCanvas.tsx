@@ -17,6 +17,7 @@ import {
   ArrowLeft02Icon,
   ArrowRight02Icon,
   Delete02Icon,
+  Loading03Icon,
   RefreshIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
@@ -385,6 +386,8 @@ export function PreviewCanvas({
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const [area, setArea] = React.useState({ width: 0, height: 0 });
   const [reloads, setReloads] = React.useState(0);
+  /** The last document whose frame finished loading (see `loading`). */
+  const [shownKey, setShownKey] = React.useState<string | null>(null);
   const [hover, setHover] = React.useState<Selection | null>(null);
   const [dragging, setDragging] = React.useState(false);
   /** The design stopped answering (endless loop) or navigated its frame away. */
@@ -489,6 +492,8 @@ export function PreviewCanvas({
   }, []);
 
   const frameKey = `${documentKey}-${reloads}`;
+  /** The document shown now is still loading: a spinner covers the blank frame. */
+  const loading = shownKey !== frameKey;
 
   const attachDocument = React.useCallback(() => {
     const frame = iframeRef.current;
@@ -668,13 +673,25 @@ export function PreviewCanvas({
                 srcDoc={previewHtml}
                 // Opaque origin: scripts run, but never with `allow-same-origin`.
                 sandbox={DESIGN_FRAME_SANDBOX}
-                onLoad={attachDocument}
+                onLoad={() => {
+                  setShownKey(frameKey);
+                  attachDocument();
+                }}
                 className={cn(
                   "absolute left-0 top-0 origin-top-left border-0 bg-white",
                   dragging && "pointer-events-none"
                 )}
                 style={{ width, height, transform: `scale(${scale})` }}
               />
+              {loading && (
+                <div
+                  role="status"
+                  className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background text-sm text-muted-foreground"
+                >
+                  <HugeIcon icon={Loading03Icon} size={20} className="animate-spin" />
+                  Loading preview…
+                </div>
+              )}
               {frameProblem && (
                 <div
                   role="alert"

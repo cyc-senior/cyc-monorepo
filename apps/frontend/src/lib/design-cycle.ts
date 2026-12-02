@@ -22,11 +22,12 @@ function designHref(projectId: string, story: UserStoryItem): string | undefined
   if (!cycle) return undefined;
   const round = `/projects/${projectId}/rounds/${cycle.roundId}`;
   if (cycle.variantCount > 0) return `${round}/refine`;
-  // Cancelled generation shouldn't trap user on dead generate page; route back to prompt
+  // A cancelled generation with no design goes back to the prompt.
   if (cycle.activeJob?.status === "CANCELLED" || cycle.roundStatus === "CANCELLED") {
     return undefined;
   }
-  return cycle.activeJob ? `${round}/generate?job=${cycle.activeJob.id}` : `${round}/generate`;
+  // The build is followed in the round's chat.
+  return `${round}/refine`;
 }
 
 /**
@@ -71,9 +72,24 @@ export function storySteps(projectId: string, story: UserStoryItem): CycleStep[]
   ];
 }
 
-/** Where to continue a story: its designs once they exist, else the prompt. */
+/** A prompt draft still "running" after this long is treated as stuck. */
+const DRAFT_STALE_MS = 15 * 60_000;
+
+/**
+ * Where a click on a story goes: its designs once they exist; the prompt only
+ * while the AI is drafting it (to follow that draft); else the story itself.
+ * Opening the prompt page starts a draft when none is saved, so a plain click
+ * must never land there by accident and queue another AI job.
+ */
 export function storyContinueHref(projectId: string, story: UserStoryItem): string {
-  return designHref(projectId, story) ?? `/projects/${projectId}/stories/${story.id}/prompt`;
+  const designs = designHref(projectId, story);
+  if (designs) return designs;
+  const storyPage = `/projects/${projectId}/stories/${story.id}`;
+  const drafting =
+    (story.draftStatus === "QUEUED" || story.draftStatus === "RUNNING") &&
+    // A draft takes minutes: one "running" for longer is stuck, not running.
+    (!story.updatedAt || Date.now() - Date.parse(story.updatedAt) < DRAFT_STALE_MS);
+  return drafting ? `${storyPage}/prompt` : storyPage;
 }
 
 /** "US1", "US2", … in creation order. */

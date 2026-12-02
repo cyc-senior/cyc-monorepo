@@ -30,7 +30,7 @@ import {
   Comment01Icon,
   ComputerIcon,
   DashboardSquare01Icon,
-  Loading02Icon,
+  Loading03Icon,
   SmartPhone01Icon,
   SourceCodeIcon,
   ViewIcon,
@@ -71,20 +71,44 @@ import {
   PinAnchor,
   PinnedComment,
   SentPins,
+  settleSentPins,
   versionName,
   versionSummary,
 } from "@/components/generation/versions";
 import {
+  addedOverrides,
   approveVariant,
+  cancelGenerationJob,
   GenerationJob,
+  kitName,
   GenerationProgress,
+  type KitOverride,
   listRoundJobs,
   listRoundVariants,
   restoreVariant,
+  retryGeneration,
   startRefinement,
   generateMore,
   UIVariant,
 } from "@/lib/generation-client";
+import type { JobStreamState } from "@/components/generation/use-job-stream";
+import {
+  buildContext,
+  getVariantTraces,
+  IntentTrace,
+  stageLabel,
+  useThoughtFocus,
+  VariantTrace,
+} from "@/components/generation/BuildTrace";
+import { Elapsed } from "@/components/generation/Elapsed";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const ACTIVE = new Set(["QUEUED", "RUNNING"]);
 
@@ -99,6 +123,9 @@ function stageText(
   building = false
 ): string {
   switch (progress?.stage) {
+    case "started":
+    case "thinking":
+      return building ? `Planning ${label}…` : `Thinking about the change to ${label}…`;
     case "generating":
       return building ? `Building ${label}…` : `Working on a new version of ${label}…`;
     case "checking":
@@ -106,6 +133,7 @@ function stageText(
     case "repairing":
       return `Fixing ${progress.errors ?? "a few"} issue${progress.errors === 1 ? "" : "s"}…`;
     case "saving":
+    case "saved":
       return "Saving the new version…";
     default:
       return "Queued…";
@@ -121,12 +149,296 @@ function failureReason(job: GenerationJob): string | null {
   return `${issue.criterion ? `WCAG ${issue.criterion}: ` : ""}${issue.message.split(". Fix:")[0]}`;
 }
 
+const toMs = (iso: string | null | undefined) => (iso ? Date.parse(iso) : undefined);
+
+/** One design a build job makes, as far as it got. */
+export interface BuildSlot {
+  job: GenerationJob;
+  /** 1-based, in the order the job makes them. */
+  index: number;
+  label: string;
+  /** Saved: its preview can be shown. */
+  variant?: UIVariant;
+  /** Being made right now. */
+  running: boolean;
+  /** Work on it started (live, or stored by the job). */
+  started: boolean;
+  failed: boolean;
+  startedAt?: number;
+  endedAt?: number;
+}
+
+/**
+ * The designs of a build job (not a refinement), with the letter each gets:
+ * the saved variant's, else the next free letter of the round (in the order
+ * the job saves them), like the backend assigns them.
+ */
+function buildSlots(
+  job: GenerationJob,
+  variants: UIVariant[],
+  live: JobStreamState | null
+): BuildSlot[] {
+  const active = ACTIVE.has(job.status);
+  const stored = job.outputMetadata?.variants ?? [];
+  const taken = new Set(
+    variants
+      .filter((v) => !v.parentVariantId && v.generationJobId !== job.id && v.label)
+      .map((v) => v.label as string)
+  );
+  const free = LETTERS.filter((l) => !taken.has(l));
+  const current = live?.progress?.variant ?? job.outputMetadata?.current?.variant ?? 0;
+  const slots: BuildSlot[] = [];
+  let saved = 0;
+  for (let index = 1; index <= job.variantCount; index++) {
+    const out = stored.find((v) => v.variant === index);
+    const variant =
+      (out?.variantId && variants.find((v) => v.id === out.variantId)) ||
+      // Older jobs did not record ids: their designs, in order.
+      (!out?.variantId && out?.passed
+        ? variants.filter((v) => v.generationJobId === job.id)[saved]
+        : undefined) ||
+      undefined;
+    const label = variant?.label ?? free[saved] ?? LETTERS[index - 1];
+    if (variant || out?.passed) saved++;
+    const liveTraces = live?.tracesByVariant[index] ?? [];
+    const running = active && !out && current === index;
+    const started = Boolean(out) || liveTraces.length > 0 || current >= index;
+    const startedAt =
+      out?.startedAt ??
+      live?.startedAtByVariant[index] ??
+      (job.outputMetadata?.current?.variant === index ? job.outputMetadata.current.startedAt : undefined);
+    const endedAt = out
+      ? out.startedAt !== undefined && out.durationMs !== undefined
+        ? out.startedAt + out.durationMs
+        : undefined
+      : active
+        ? undefined
+        : toMs(job.finishedAt);
+    slots.push({
+      job,
+      index,
+      label,
+      variant: variant ?? undefined,
+      running,
+      started,
+      failed: Boolean(out && !out.passed),
+      startedAt,
+      endedAt,
+    });
+  }
+  return slots;
+}
+
+/** A refinement makes one new version of its base design, as a build slot. */
+function refineSlot(job: GenerationJob, label: string, live: JobStreamState | null): BuildSlot {
+  const active = ACTIVE.has(job.status);
+  const out = job.outputMetadata?.variants?.find((v) => v.variant === 1);
+  const startedAt =
+    out?.startedAt ??
+    live?.startedAtByVariant[1] ??
+    job.outputMetadata?.current?.startedAt ??
+    toMs(job.startedAt);
+  return {
+    job,
+    index: 1,
+    label,
+    running: active && !out,
+    // The job row loaded with the page may still say QUEUED: live progress wins.
+    started: job.status !== "QUEUED" || Boolean(live?.progress),
+    failed: Boolean(out && !out.passed),
+    startedAt,
+    endedAt:
+      out?.startedAt !== undefined && out.durationMs !== undefined
+        ? out.startedAt + out.durationMs
+        : active
+          ? undefined
+          : toMs(job.finishedAt),
+  };
+}
+
+/** "a", "a and b", "a, b and c". */
+function listWords(words: string[]): string {
+  return words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * The request "Use kit style" sends: names each component and the custom
+ * properties to remove, e.g. "Restore the default MUI style of the list item
+ * button: remove its custom border, border-radius and padding CSS…".
+ */
+function kitStylePrompt(kit: string, restyled: KitOverride[]): string {
+  const one = restyled.length === 1;
+  const parts = restyled.map(
+    (o) => `the ${o.component.toLowerCase()} (custom ${listWords(o.properties)})`
+  );
+  return (
+    `Restore the default ${kit} style of ${listWords(parts)}: ` +
+    `remove the custom CSS that overrides the ${kit} kit for ${one ? "this component" : "each of them"}, ` +
+    `in every place ${one ? "it is" : "they are"} used. Keep everything else unchanged.`
+  );
+}
+
+/**
+ * One message per earlier attempt of a job that stopped and was started
+ * again (a failed call the queue retried, or a run lost when the server
+ * restarted). The latest attempt is told by the job's own messages.
+ */
+function attemptMessages(job: GenerationJob, offset: number | undefined): ChatMessage[] {
+  const runs = job.outputMetadata?.runs ?? [];
+  const latest = runs.at(-1);
+  // Between attempts the job waits to be retried: its last run has ended.
+  const waiting = ACTIVE.has(job.status) && latest?.endedAt !== undefined;
+  const earlier = waiting ? runs : runs.slice(0, -1);
+  return earlier.map((run) => ({
+    id: `${job.id}-run${run.attempt}`,
+    role: "ai" as const,
+    error: true,
+    text: `Attempt ${run.attempt} stopped: ${run.error ?? "it ended early."} ${
+      waiting && run === latest ? "Trying again shortly…" : `Started attempt ${run.attempt + 1}.`
+    }`,
+    timer: { startedAt: run.startedAt, endedAt: run.endedAt ?? null, offset },
+  }));
+}
+
+/**
+ * Messages of a build job: intent, then one per design, then the result.
+ * Only what happened and how long it took: the steps themselves are shown in
+ * the preview pane while each design is made.
+ */
+function buildJobMessages(
+  job: GenerationJob,
+  slots: BuildSlot[],
+  live: JobStreamState | null,
+  { isFirst, isLast, missing }: { isFirst: boolean; isLast: boolean; missing: string[] }
+): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  const active = ACTIVE.has(job.status);
+  const offset = live?.clockOffset ?? 0;
+  const stage = live?.progress?.stage;
+  const reading = active && (!stage || stage === "started" || stage === "persona");
+
+  messages.push({
+    id: `${job.id}-intent`,
+    role: "ai",
+    pending: reading,
+    text:
+      job.status === "QUEUED"
+        ? "Queued. Starting soon…"
+        : reading
+          ? stage === "persona"
+            ? "Drafting a persona from your prompt…"
+            : "Reading your design intent…"
+          : "Read your design intent.",
+  });
+  messages.push(...attemptMessages(job, offset));
+
+  for (const slot of slots) {
+    if (!slot.started) continue;
+    const out = job.outputMetadata?.variants?.find((v) => v.variant === slot.index);
+    const durationMs = out?.durationMs;
+    let text: string;
+    if (slot.running) {
+      text = `Generating Variant ${slot.label}… ${stageLabel(live?.progress ?? null)}`;
+    } else if (out?.passed) {
+      text = `Generated Variant ${slot.label}${out.title ? ` (${out.title})` : ""}.`;
+    } else if (out) {
+      const issue = out.issues?.[0];
+      text = `Variant ${slot.label} couldn't pass the design system and accessibility checks${
+        issue ? ` (${issue.criterion ? `WCAG ${issue.criterion}: ` : ""}${issue.message.split(". Fix:")[0]})` : ""
+      }.`;
+    } else {
+      text = `Stopped Variant ${slot.label}.`;
+    }
+    messages.push({
+      id: `${job.id}-v${slot.index}`,
+      role: "ai",
+      pending: slot.running,
+      error: slot.failed,
+      text,
+      timer:
+        slot.startedAt !== undefined
+          ? { startedAt: slot.startedAt, endedAt: slot.endedAt ?? null, offset }
+          : durationMs !== undefined
+            ? // Older jobs kept only how long it took.
+              { startedAt: 0, endedAt: durationMs }
+            : undefined,
+    });
+  }
+
+  const jobStart = toMs(job.startedAt);
+  const jobEnd = toMs(job.finishedAt);
+  const total =
+    jobStart !== undefined && jobEnd !== undefined
+      ? { startedAt: jobStart, endedAt: jobEnd, label: "Total" }
+      : undefined;
+
+  if (active) {
+    // Cancel sits on the last line that is still working.
+    const last = messages.at(-1);
+    if (last) {
+      last.actions = [{ id: `cancel:${job.id}`, label: "Cancel", variant: "ghost", whileBusy: true }];
+    }
+    return messages;
+  }
+
+  const made = slots.filter((s) => s.variant).map((s) => `Variant ${s.label}`);
+  const reason = failureReason(job);
+  if (job.status === "SUCCEEDED" && made.length) {
+    let text = `${made.join(" and ")} ${made.length > 1 ? "are" : "is"} ready.`;
+    if (isLast && missing.length > 0) {
+      text += ` ${missing.join(" and ")} couldn't pass the design system and accessibility checks.`;
+    } else if (isFirst) {
+      text += " Tell me what to change, or pick an element in the preview.";
+    }
+    messages.push({
+      id: `${job.id}-done`,
+      role: "ai",
+      text,
+      timer: total,
+      actions:
+        isLast && missing.length > 0
+          ? [{ id: "regenerate", label: `Generate ${missing.join(" and ")} again` }]
+          : undefined,
+    });
+  } else if (job.status === "FAILED") {
+    messages.push({
+      id: `${job.id}-done`,
+      role: "ai",
+      error: true,
+      text: `No design passed the checks this time${reason ? ` (${reason})` : ""}.`,
+      timer: total ? { ...total, label: "Stopped after" } : undefined,
+      actions: isLast
+        ? [
+            { id: `retry:${job.id}`, label: "Try again" },
+            { id: `prompt:${job.id}`, label: "Review prompt", variant: "ghost" },
+          ]
+        : undefined,
+    });
+  } else if (job.status === "CANCELLED") {
+    messages.push({
+      id: `${job.id}-done`,
+      role: "ai",
+      text: made.length ? `Cancelled. ${made.join(" and ")} ${made.length > 1 ? "were" : "was"} kept.` : "Cancelled.",
+      timer: total ? { ...total, label: "Stopped after" } : undefined,
+      actions:
+        isLast && made.length === 0
+          ? [
+              { id: `retry:${job.id}`, label: "Generate again" },
+              { id: `prompt:${job.id}`, label: "Review prompt", variant: "ghost" },
+            ]
+          : undefined,
+    });
+  }
+  return messages;
+}
+
 /** The conversation, rebuilt from the round's generation jobs. */
 function buildMessages(
   jobs: GenerationJob[],
   lines: ReturnType<typeof buildVersions>,
+  variants: UIVariant[],
   liveJobId: string | null,
-  liveProgress: GenerationProgress | null
+  live: JobStreamState
 ): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const builds = jobs.filter((j) => !j.baseVariantId);
@@ -139,81 +451,89 @@ function buildMessages(
 
   for (const job of jobs) {
     const base = findVersion(lines, job.baseVariantId);
+    const jobLive = job.id === liveJobId ? live : null;
     if (!job.baseVariantId) {
-      const made = job.variantIds
-        .map((id) => findVersion(lines, id))
-        .filter((v): v is DesignVersion => Boolean(v))
-        .map((v) => `${versionName(v)} (${v.variant.name})`);
-      const isFirst = job === first;
-      if (!isFirst) {
+      if (job !== first) {
         messages.push({
           id: `${job.id}-you`,
           role: "you",
           text: `Generate ${job.variantCount === 1 ? "the missing design" : `${job.variantCount} designs`} again.`,
         });
       }
-      let text: string | null = null;
-      let pending = false;
-      if (job.status === "SUCCEEDED" && made.length) {
-        text = `${made.join(" and ")} ${made.length > 1 ? "are" : "is"} ready.${isFirst ? " Tell me what to change, or pick an element in the preview." : ""}`;
-      } else if (job.status === "QUEUED" || job.status === "RUNNING") {
-        pending = true;
-        text = stageText(
-          job.id === liveJobId ? liveProgress : null,
-          missing.join(" and ") || "the design",
-          true
-        );
-      } else if (job.status === "CANCELLED") {
-        text = "Cancelled.";
-      }
-      // After the latest build, say what is still missing and offer to retry;
-      // a failed earlier build just says why.
-      const reason = failureReason(job);
-      if (job === lastBuild && !pending && missing.length > 0) {
-        text = `${text ? `${text} ` : ""}${missing.join(" and ")} couldn't pass the design system and accessibility checks${reason ? ` (${reason})` : ""}.`;
-      } else if (job.status === "FAILED") {
-        text = `No design passed the checks this time${reason ? ` (${reason})` : ""}.`;
-      }
-      if (text) {
-        messages.push({
-          id: `${job.id}-ai`,
-          role: "ai",
-          pending,
-          text,
-          action:
-            job === lastBuild && !pending && missing.length > 0
-              ? { id: "regenerate", label: `Generate ${missing.join(" and ")} again` }
-              : undefined,
-        });
-      }
+      messages.push(
+        ...buildJobMessages(job, buildSlots(job, variants, jobLive), jobLive, {
+          isFirst: job === first,
+          isLast: job === lastBuild,
+          missing,
+        })
+      );
       continue;
     }
     const { text, elementKind } = decodeRefinePrompt(job.prompt ?? "");
     messages.push({ id: `${job.id}-you`, role: "you", text, elementKind });
 
     const label = base?.label ?? "the design";
+    const slot = refineSlot(job, base?.label ?? "", jobLive);
+    const timer =
+      slot.startedAt !== undefined
+        ? { startedAt: slot.startedAt, endedAt: slot.endedAt ?? null, offset: jobLive?.clockOffset }
+        : undefined;
+    messages.push(...attemptMessages(job, jobLive?.clockOffset));
     if (job.status === "SUCCEEDED") {
       const made = findVersion(lines, job.variantIds[0]);
       const rationale = job.outputMetadata?.variants?.find((v) => v.passed)?.rationale;
+      // What this change restyled that its base did not: the designer asked
+      // for it, so it is kept, but it leaves the selected kit.
+      const offKit = made
+        ? addedOverrides(made.variant.kitOverrides, base?.variant.kitOverrides)
+        : [];
+      const kit = kitName(made?.variant.uiLibrary);
+      const newest = made ? lines[made.label]?.find((v) => v.isCurrent) : undefined;
       messages.push({
         id: `${job.id}-ai`,
         role: "ai",
-        text: `Done in ${made ? versionName(made) : "a new version"}. ${rationale ?? ""}`.trim(),
+        title: `Done in ${made ? versionName(made) : "a new version"}`,
+        text: rationale?.trim() ?? "",
+        timer,
+        warning: offKit.length
+          ? {
+              title: `Not in the ${kit} kit`,
+              items: offKit.map((o) => `${o.component} (${o.properties.join(", ")})`),
+              note: `This version no longer matches the selected library for ${
+                offKit.length === 1 ? "this component" : "these components"
+              }.`,
+            }
+          : undefined,
+        // Going back to the kit refines the newest version, while it still
+        // has what this change restyled.
+        actions:
+          newest && offKit.some((o) => newest.variant.kitOverrides?.some((n) => n.component === o.component))
+            ? [{ id: `kit:${newest.variant.id}:${job.id}`, label: "Use kit style" }]
+            : undefined,
       });
     } else if (job.status === "FAILED") {
       messages.push({
         id: `${job.id}-ai`,
         role: "ai",
+        error: true,
         text: `I couldn't make that change: ${failureReason(job) ?? "the design did not pass its checks"}. ${label} is unchanged.`,
+        timer,
       });
     } else if (job.status === "CANCELLED") {
       messages.push({ id: `${job.id}-ai`, role: "ai", text: "Cancelled. Nothing was changed." });
     } else {
+      const runs = job.outputMetadata?.runs ?? [];
+      // The last attempt stopped: the job waits for the queue to retry it.
+      const waiting = runs.at(-1)?.endedAt !== undefined;
       messages.push({
         id: `${job.id}-ai`,
         role: "ai",
         pending: true,
-        text: stageText(job.id === liveJobId ? liveProgress : null, label),
+        text: waiting
+          ? "Waiting to try again…"
+          : `${runs.length > 1 ? `Attempt ${runs.length}. ` : ""}${stageText(jobLive?.progress ?? null, label)}`,
+        timer: waiting ? undefined : timer,
+        actions: [{ id: `cancel:${job.id}`, label: "Cancel", variant: "ghost", whileBusy: true }],
       });
     }
   }
@@ -364,11 +684,6 @@ function RefineContent() {
         setVariants(v);
         setJobs(j);
         setLoading(false);
-        // Still on the first build: show its progress instead.
-        const building = j.find((job) => !job.baseVariantId && ACTIVE.has(job.status));
-        if (v.length === 0 && building) {
-          router.replace(`/projects/${projectId}/rounds/${roundId}/generate?job=${building.id}`);
-        }
       })
       .catch(() => {
         if (!active) return;
@@ -378,7 +693,7 @@ function RefineContent() {
     return () => {
       active = false;
     };
-  }, [fetchRound, router, projectId, roundId]);
+  }, [fetchRound]);
 
   // A refinement in progress (also one started before this page was opened).
   // Any generation in progress: a refinement, or a design generated again.
@@ -386,60 +701,190 @@ function RefineContent() {
   const live = useJobStream(projectId, activeJob?.id ?? null);
   const liveStatus = live.snapshot?.status;
 
+  // A build saves each design as soon as it passes: show it right away.
+  const savedCount = live.savedVariantIds.length;
+  React.useEffect(() => {
+    if (savedCount === 0) return;
+    let active = true;
+    fetchRound()
+      .then(([v, j]) => {
+        if (!active) return;
+        setVariants(v);
+        setJobs(j);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [savedCount, fetchRound]);
+
+  // A job that stops and is retried, or starts another attempt, has a new
+  // run in its metadata: reload it so each attempt shows as its own message.
+  const startedRun = live.run;
+  React.useEffect(() => {
+    if (!startedRun && liveStatus !== "QUEUED") return;
+    let active = true;
+    fetchRound()
+      .then(([, j]) => {
+        if (active) setJobs(j);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [startedRun, liveStatus, fetchRound]);
+
+  /** Stores settled sent pins; failed ones return to the unsent list. */
+  const applySettled = React.useCallback(
+    (settled: ReturnType<typeof settleSentPins>) => {
+      if (!settled) return;
+      setSentByVariant(settled.sent);
+      if (Object.keys(settled.restore).length === 0) return;
+      setPinsByVariant((pins) => {
+        const next = { ...pins };
+        for (const [variantId, back] of Object.entries(settled.restore)) {
+          const current = next[variantId] ?? [];
+          // The designer may have pinned the same comment again meanwhile.
+          const same = (a: PinnedComment, b: PinnedComment) =>
+            a.id === b.id ||
+            (a.comment.trim() === b.comment.trim() && a.element.html === b.element.html);
+          const fresh = back.filter((pin) => !current.some((other) => same(pin, other)));
+          next[variantId] = [...fresh, ...current];
+        }
+        return next;
+      });
+    },
+    [setPinsByVariant, setSentByVariant]
+  );
+
   const settledJob = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!activeJob || !liveStatus || ACTIVE.has(liveStatus)) return;
     if (settledJob.current === activeJob.id) return;
     settledJob.current = activeJob.id;
     const jobId = activeJob.id;
-    const applied = liveStatus === "SUCCEEDED";
     // Sent comments become "Applied in vN" on their version; if the
     // refinement failed they go back to the unsent list to send again.
-    const restore: Record<string, PinnedComment[]> = {};
-    const nextSent: Record<string, SentPins[]> = {};
-    for (const [variantId, entries] of Object.entries(sentByVariant)) {
-      nextSent[variantId] = entries.flatMap((entry) => {
-        if (entry.jobId !== jobId || entry.status !== "sent") return [entry];
-        if (applied) return [{ ...entry, status: "applied" as const }];
-        restore[variantId] = entry.pins;
-        return [];
-      });
-    }
-    setSentByVariant(nextSent);
-    if (Object.keys(restore).length > 0) {
-      setPinsByVariant((pins) => {
-        const next = { ...pins };
-        for (const [variantId, back] of Object.entries(restore)) {
-          next[variantId] = [...back, ...(next[variantId] ?? [])];
-        }
-        return next;
-      });
-    }
+    applySettled(settleSentPins(sentByVariant, (id) => (id === jobId ? liveStatus : undefined)));
     // The refinement finished: show the newest version (or keep the old one if it failed).
     void load().then(() => setPreviewed({}));
-  }, [activeJob, liveStatus, load, sentByVariant, setPinsByVariant, setSentByVariant]);
+  }, [activeJob, liveStatus, load, sentByVariant, applySettled]);
+
+  // Refinements that ended while this page was not following them (closed,
+  // reloaded, or the server lost the job): settle their pins from the job
+  // list too, or they stay drawn as resolved for a change never made.
+  // A job missing from the list (not loaded yet, or just sent) is left alone.
+  React.useEffect(() => {
+    const known = new Map(jobs.map((j) => [j.id, j.status]));
+    applySettled(settleSentPins(sentByVariant, (id) => known.get(id)));
+  }, [jobs, sentByVariant, applySettled]);
 
   const lines = React.useMemo(() => buildVersions(variants), [variants]);
-  const labels = React.useMemo(() => Object.keys(lines).sort(), [lines]);
-  // The chosen design, or the first one if the round has no such label.
-  const label = lines[labelChoice] ? labelChoice : (labels[0] ?? labelChoice);
+  /** Designs the running build is making and has not saved yet. */
+  const activeBuild = activeJob && !activeJob.baseVariantId ? activeJob : null;
+  const buildingSlots = React.useMemo(
+    () =>
+      activeBuild
+        ? buildSlots(activeBuild, variants, live).filter((s) => !s.variant && !s.failed)
+        : [],
+    [activeBuild, variants, live]
+  );
+  const labels = React.useMemo(
+    () => [...new Set([...Object.keys(lines), ...buildingSlots.map((s) => s.label)])].sort(),
+    [lines, buildingSlots]
+  );
+  // While a build runs the pane follows the design being made (the design
+  // switch is hidden meanwhile); otherwise the chosen design, else the first.
+  const label =
+    buildingSlots[0]?.label ??
+    (lines[labelChoice] ? labelChoice : (labels[0] ?? labelChoice));
+  /** A change being made to the shown design: its trace replaces the preview. */
+  const refiningBase = activeJob?.baseVariantId
+    ? findVersion(lines, activeJob.baseVariantId)
+    : undefined;
+  const refining =
+    activeJob && refiningBase?.label === label ? refineSlot(activeJob, label, live) : undefined;
+  /** The refinement whose progress the designer set aside to look at the design. */
+  const [peekJobId, setPeekJobId] = React.useState<string | null>(null);
+  const peeking = Boolean(refining && peekJobId === refining.job.id);
+  const buildingSlot =
+    (peeking ? undefined : refining) ??
+    (lines[label] ? undefined : buildingSlots.find((s) => s.label === label));
+  /**
+   * The right panel's tab. While a design is generated or changed, the shown
+   * design is about to be replaced: its components are not browsable then.
+   */
+  const panelTab = activeJob ? "preview" : rightTab;
+
+  const runningThoughtKey = React.useMemo(() => {
+    if (live.progress?.stage === "persona") return "persona";
+    for (const [idx, traces] of Object.entries(live.tracesByVariant)) {
+      const running = traces.find((t) => t.phase === "thinking" && t.status === "running");
+      if (running) return `v${idx}-${running.id}`;
+    }
+    return null;
+  }, [live.progress, live.tracesByVariant]);
+  const [openThoughtKey, toggleThought] = useThoughtFocus(runningThoughtKey, !activeJob);
   const line = lines[label] ?? [];
   const current = line.at(-1);
   const shown = findVersion(lines, previewed[label]) ?? current;
   const shownIndex = shown ? line.indexOf(shown) : -1;
+  const shownName = shown ? versionName(shown) : null;
 
   useStoryBreadcrumbs(projectId, jobs[0]?.inputSnapshot?.stories?.[0]?.id, "design");
 
   const shownHtml = shown?.variant.html ?? null;
+  // Finding components parses the whole design: done in a deferred render, so
+  // the tab opens at once and shows a skeleton meanwhile.
+  const componentsTab = React.useDeferredValue(panelTab);
+  const componentsHtml = React.useDeferredValue(shownHtml);
+  const componentsLoading =
+    panelTab === "components" && (componentsTab !== "components" || componentsHtml !== shownHtml);
   const components = React.useMemo<DesignComponent[]>(
-    () => (rightTab === "components" && shownHtml ? extractComponents(shownHtml) : []),
-    [rightTab, shownHtml]
+    () =>
+      componentsTab === "components" && componentsHtml ? extractComponents(componentsHtml) : [],
+    [componentsTab, componentsHtml]
   );
   const selectedComponent = components.find((c) => c.id === componentId) ?? null;
 
+  const renderVariantTrace = React.useCallback(
+    (slot: BuildSlot, className?: string) => {
+      const { designSystem, standard } = buildContext(slot.job);
+      const isLive = slot.job.id === activeJob?.id;
+      const out = slot.job.outputMetadata?.variants?.find((v) => v.variant === slot.index);
+      const thought = isLive
+        ? (live.thoughtsByVariant[slot.index] ??
+          (live.progress?.variant === slot.index ? live.progress.thought : undefined))
+        : undefined;
+      const items = getVariantTraces(
+        slot.index,
+        slot.label,
+        standard,
+        isLive ? (live.tracesByVariant[slot.index] ?? []) : [],
+        out,
+        thought,
+        slot.running
+      );
+      return (
+        <VariantTrace
+          items={items}
+          index={slot.index}
+          standard={standard}
+          designSystem={designSystem}
+          outputVariant={out}
+          openThoughtKey={openThoughtKey}
+          onToggleThought={toggleThought}
+          className={className}
+        />
+      );
+    },
+    [activeJob?.id, live, openThoughtKey, toggleThought]
+  );
+
   const messages = React.useMemo(
-    () => buildMessages(jobs, lines, activeJob?.id ?? null, live.progress),
-    [jobs, lines, activeJob?.id, live.progress]
+    () =>
+      buildMessages(jobs, lines, variants, activeJob?.id ?? null, live),
+    [jobs, lines, variants, activeJob?.id, live]
   );
 
   const allVersions = React.useMemo(
@@ -476,7 +921,84 @@ function RefineContent() {
   }, []);
 
   /** "Generate B again": the first build's prompt and stories, for the missing designs. */
+  /** Cancel (asked first), try again, or back to the prompt of a job. */
+  const handleJobAction = async (kind: string, jobId: string) => {
+    const job = jobs.find((j) => j.id === jobId);
+    if (!job) return;
+    if (kind === "cancel") {
+      setCancelJobId(jobId);
+      return;
+    }
+    if (kind === "prompt") {
+      const storyId = job.inputSnapshot?.stories?.[0]?.id;
+      router.push(storyId ? `/projects/${projectId}/stories/${storyId}/prompt` : `/projects/${projectId}`);
+      return;
+    }
+    if (kind !== "retry") return;
+    setSending(true);
+    setError(null);
+    try {
+      const next = await retryGeneration(projectId, job);
+      setJobs((prev) => [...prev, next]);
+    } catch {
+      setError("Couldn't start the generation again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const [cancelJobId, setCancelJobId] = React.useState<string | null>(null);
+  const [cancelling, setCancelling] = React.useState(false);
+  const confirmCancel = async () => {
+    if (!cancelJobId) return;
+    setCancelling(true);
+    setError(null);
+    try {
+      await cancelGenerationJob(projectId, cancelJobId);
+      await load();
+    } catch {
+      setError("Couldn't cancel the generation. Try again.");
+    } finally {
+      setCancelling(false);
+      setCancelJobId(null);
+    }
+  };
+
+  /**
+   * Asks for the kit's style back on the newest version (`variantId`), for
+   * the components the refinement `jobId` restyled (still restyled there).
+   */
+  const handleUseKitStyle = async (variantId: string, jobId: string) => {
+    const variant = variants.find((v) => v.id === variantId);
+    const job = jobs.find((j) => j.id === jobId);
+    const made = variants.find((v) => v.id === job?.variantIds[0]);
+    const base = variants.find((v) => v.id === job?.baseVariantId);
+    const changed = addedOverrides(made?.kitOverrides, base?.kitOverrides);
+    const restyled = (variant?.kitOverrides ?? []).filter((o) =>
+      changed.some((c) => c.component === o.component)
+    );
+    if (!variant || restyled.length === 0) return;
+    const kit = kitName(variant.uiLibrary);
+    setSending(true);
+    setError(null);
+    try {
+      const job = await startRefinement(projectId, roundId, {
+        prompt: kitStylePrompt(kit, restyled),
+        baseVariantId: variant.id,
+        storyIds: variant.storyIds,
+      });
+      setJobs((prev) => [...prev, job]);
+    } catch {
+      setError("Couldn't ask for the kit style. Try again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleAction = async (actionId: string) => {
+    const [kind, jobId, extra] = actionId.split(":");
+    if (kind === "kit" && jobId && extra) return handleUseKitStyle(jobId, extra);
+    if (jobId) return handleJobAction(kind, jobId);
     if (actionId !== "regenerate") return;
     const first = jobs.find((j) => !j.baseVariantId);
     if (!first) return;
@@ -668,12 +1190,12 @@ function RefineContent() {
   if (loading) {
     return (
       <div className="flex w-full justify-center py-24">
-        <HugeIcon icon={Loading02Icon} size={24} className="animate-spin text-muted-foreground" />
+        <HugeIcon icon={Loading03Icon} size={24} className="animate-spin text-muted-foreground" />
       </div>
     );
   }
 
-  if (!shown) {
+  if (!shown && jobs.length === 0) {
     return (
       <div className="flex w-full flex-col items-center gap-4 px-10 py-24 text-center">
         <p className="text-muted-foreground">{error ?? "No designs to refine in this round yet."}</p>
@@ -686,11 +1208,91 @@ function RefineContent() {
 
   const mobile = isMobileViewport(viewport);
 
+  /** The design being made: its steps, in a card sized like the old Generating page's. */
+  const paneJob = buildingSlot?.job;
+  const paneContext = paneJob ? buildContext(paneJob) : null;
+  const firstStarted = buildingSlots.find((s) => s.started);
+  const buildPane = (
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-2">
+      {buildingSlot && paneJob && paneContext ? (
+        <div className="flex max-h-full min-h-[300px] w-full max-w-[500px] flex-col gap-4 overflow-y-auto rounded-[14px] border border-border bg-card p-5 shadow-sm sm:p-6">
+          <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                className={cn(
+                  "size-2.5 shrink-0 rounded-full",
+                  buildingSlot.label === "A" ? "bg-design-a" : "bg-design-b"
+                )}
+                aria-hidden="true"
+              />
+              <div className="flex min-w-0 flex-col">
+                <h2 className="font-heading text-lg font-medium leading-6 text-foreground">
+                  Variant {buildingSlot.label}
+                </h2>
+                {refining && buildingSlot === refining && (
+                  <p className="truncate text-xs text-muted-foreground">
+                    New version of {shownName ?? "this design"}
+                  </p>
+                )}
+              </div>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground" aria-live="polite">
+              {buildingSlot.running && (
+                <HugeIcon icon={Loading03Icon} size={14} className="animate-spin text-foreground" />
+              )}
+              {buildingSlot.running ? stageLabel(live.progress) : "Waiting"}
+              {buildingSlot.startedAt !== undefined && (
+                <Elapsed since={buildingSlot.startedAt} until={buildingSlot.endedAt ?? null} offset={live.clockOffset} />
+              )}
+            </span>
+          </div>
+          {buildingSlot.started ? (
+            renderVariantTrace(buildingSlot)
+          ) : !firstStarted && !paneJob.baseVariantId ? (
+            // Before the first design: reading the intent (and drafting a persona).
+            <IntentTrace
+              job={paneJob}
+              progress={live.progress}
+              personaThought={live.personaThought}
+              designSystem={paneContext.designSystem}
+              standard={paneContext.standard}
+              openThoughtKey={openThoughtKey}
+              onToggleThought={toggleThought}
+            />
+          ) : (
+            <p className="m-auto text-center text-xs text-muted-foreground">
+              {paneJob.baseVariantId
+                ? "Starting the change…"
+                : firstStarted
+                  ? `Waiting for Variant ${firstStarted.label} to finish.`
+                  : "Starting…"}
+            </p>
+          )}
+          {refining && buildingSlot === refining && shown && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPeekJobId(refining.job.id)}
+              className="mt-auto h-7 w-fit rounded-[10px] px-2.5 text-xs"
+            >
+              Show {shownName} while you wait
+            </Button>
+          )}
+        </div>
+      ) : (
+        <p className="max-w-sm text-center text-sm text-muted-foreground">
+          No design to preview yet. The chat says what happened and what you can do next.
+        </p>
+      )}
+    </div>
+  );
+
   // Chat (refine) panel and live view, shared by the resizable split
   // (desktop) and the Chat / Preview tabs (narrow screens).
   const chatSection = (
     <section className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden bg-background p-6">
-          {rightTab === "components" ? (
+          {panelTab === "components" ? (
             <Tabs value="code" className="flex min-h-0 flex-1 flex-col gap-4">
               <TabsList variant="line" className="w-auto gap-0 border-b-0">
                 <TabsTrigger value="code" className={TAB_TRIGGER}>
@@ -756,7 +1358,7 @@ function RefineContent() {
                 <VersionsPanel
                   versions={allVersions}
                   summaries={summaries}
-                  previewedId={shown.variant.id}
+                  previewedId={shown?.variant.id ?? ""}
                   restoringId={restoringId}
                   onPreview={showVersion}
                   onRestore={handleRestore}
@@ -768,20 +1370,24 @@ function RefineContent() {
   );
   const canvasSection = (
     <section className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden bg-background p-4">
-          <Tabs value={rightTab} onValueChange={setRightTab} className="flex min-h-0 flex-1 flex-col gap-4">
+          <Tabs value={panelTab} onValueChange={setRightTab} className="flex min-h-0 flex-1 flex-col gap-4">
             <TabsList variant="line" className="gap-0">
               <TabsTrigger value="preview" className={cn(TAB_TRIGGER, "flex-1")}>
                 <HugeIcon icon={ViewIcon} size={16} />
                 Preview
               </TabsTrigger>
-              <TabsTrigger value="components" className={cn(TAB_TRIGGER, "flex-1")}>
+              <TabsTrigger value="components" disabled={!shown || Boolean(activeJob)} className={cn(TAB_TRIGGER, "flex-1")}>
                 <HugeIcon icon={DashboardSquare01Icon} size={16} />
                 Components
               </TabsTrigger>
             </TabsList>
 
-            {/* Toolbar */}
-            <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            {/* Toolbar: hidden while a design is being made (nothing to switch to yet) */}
+            <div
+              hidden={Boolean(buildingSlot)}
+              className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2"
+            >
+              {shown ? (
               <Select
                 value={shown.variant.id}
                 onValueChange={(id) => {
@@ -804,6 +1410,11 @@ function RefineContent() {
                   ))}
                 </SelectContent>
               </Select>
+              ) : (
+                <span className="flex h-9 items-center text-sm text-muted-foreground">
+                  {buildingSlot ? `Building Variant ${buildingSlot.label}` : "No design yet"}
+                </span>
+              )}
 
               <div className="flex gap-1" role="group" aria-label="Device">
                 <Button
@@ -854,7 +1465,20 @@ function RefineContent() {
               </div>
             </div>
 
-            <TabsContent value="preview" className="flex min-h-0 flex-col">
+            <TabsContent value="preview" className="flex min-h-0 flex-col gap-2">
+              {peeking && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setPeekJobId(null)}
+                  className="h-7 w-fit gap-1.5 rounded-[10px] px-2.5 text-xs"
+                >
+                  <HugeIcon icon={Loading03Icon} size={14} className="animate-spin" />
+                  New version in progress. Show progress
+                </Button>
+              )}
+              {shown && !buildingSlot ? (
               <PreviewCanvas
                 html={shown.variant.html ?? ""}
                 documentKey={shown.variant.id}
@@ -877,14 +1501,22 @@ function RefineContent() {
                 onBack={() => shownIndex > 0 && showVersion(line[shownIndex - 1])}
                 onForward={() => shownIndex < line.length - 1 && showVersion(line[shownIndex + 1])}
               />
+              ) : (
+                buildPane
+              )}
             </TabsContent>
             <TabsContent value="components" className="flex min-h-0 flex-col">
+              {shown && (
               <ComponentsBento
                 designHtml={shown.variant.html ?? ""}
                 components={components}
+                loading={componentsLoading}
                 selectedId={componentId}
                 onSelect={(c) => setComponentId(c.id)}
+                kitOverrides={shown.variant.kitOverrides}
+                uiLibrary={shown.variant.uiLibrary}
               />
+              )}
             </TabsContent>
           </Tabs>
 
@@ -892,7 +1524,7 @@ function RefineContent() {
             <Button
               type="button"
               onClick={handleReadyToTest}
-              disabled={approving || Boolean(activeJob)}
+              disabled={approving || Boolean(activeJob) || labels.every((l) => !lines[l])}
               className="h-8 gap-1 rounded-[10px] px-2.5"
             >
               {approving ? "Approving…" : "Ready to test"}
@@ -959,6 +1591,25 @@ function RefineContent() {
           <div className="min-h-0 min-w-0 flex-1">{narrowTab === "chat" ? chatSection : canvasSection}</div>
         </div>
       )}
+
+      <Dialog open={cancelJobId !== null} onOpenChange={(open) => !open && setCancelJobId(null)}>
+        <DialogContent className="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>Cancel generation?</DialogTitle>
+            <DialogDescription>
+              Designs already finished are kept. The one being made now is dropped.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCancelJobId(null)} disabled={cancelling}>
+              Keep generating
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void confirmCancel()} disabled={cancelling}>
+              {cancelling ? "Cancelling…" : "Cancel generation"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
     </div>
   );

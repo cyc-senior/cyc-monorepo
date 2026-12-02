@@ -102,10 +102,42 @@ export interface SentPins {
   status: "sent" | "applied" | "failed";
 }
 
-/** Adds the picked element to the prompt so the model changes that part. */
+/**
+ * Settles sent pins whose refinement has ended: they become "applied" when it
+ * succeeded, otherwise they come back as unsent pins to send again. A job
+ * `statusOf` does not know (undefined) is left alone. Only "sent" entries
+ * change, so settling twice never returns pins twice.
+ *
+ * @returns null when nothing changed.
+ */
+export function settleSentPins(
+  sentByVariant: Record<string, SentPins[]>,
+  statusOf: (jobId: string) => GenerationJob["status"] | undefined
+):{ sent: Record<string, SentPins[]>; restore: Record<string, PinnedComment[]> } | null {
+  let changed = false;
+  const restore: Record<string, PinnedComment[]> = {};
+  const sent: Record<string, SentPins[]> = {};
+  for (const [variantId, entries] of Object.entries(sentByVariant)) {
+    sent[variantId] = entries.flatMap((entry) => {
+      if (entry.status !== "sent") return [entry];
+      const status = statusOf(entry.jobId);
+      if (status === undefined || status === "QUEUED" || status === "RUNNING") return [entry];
+      changed = true;
+      if (status === "SUCCEEDED") return [{ ...entry, status: "applied" as const }];
+      restore[variantId] = [...(restore[variantId] ?? []), ...entry.pins];
+      return [];
+    });
+  }
+  return changed ? { sent, restore } : null;
+}
+
+/**
+ * Adds the picked element to the prompt. The element stands for its component:
+ * a change to one card of a grid changes every card, unless asked otherwise.
+ */
 export function encodeRefinePrompt(text: string, element: PickedElement | null): string {
   if (!element) return text;
-  return `${text}${ELEMENT_MARK}${element.kind}): change only this element unless asked otherwise.\n${element.html}`;
+  return `${text}${ELEMENT_MARK}${element.kind}): apply it to this element and to every other instance of the same component in the design (same role and structure, e.g. every card of a list or grid), so they stay consistent, unless the request says only this one.\n${element.html}`;
 }
 
 /** Encodes a batch of pinned element comments (plus optional overall note) for the LLM. */
@@ -122,7 +154,7 @@ export function encodeBatchRefinePrompt(
     (p, idx) =>
       `${idx + 1}. [${p.element.kind} "${p.element.name}"] ${p.comment}\nElement HTML:\n${p.element.html}`
   );
-  return `${header}${BATCH_MARK}${pins.length}): apply every listed change and keep all other parts unchanged.\n${blocks.join("\n\n")}`;
+  return `${header}${BATCH_MARK}${pins.length}): apply every listed change. Each element is an example of its component: apply it to this element and to every other instance of the same component in the design (same role and structure, e.g. every card of a list or grid), so they stay consistent, unless the request says only this one. Keep unrelated parts unchanged.\n${blocks.join("\n\n")}`;
 }
 
 /** Splits a stored refinement prompt back into what the designer typed. */

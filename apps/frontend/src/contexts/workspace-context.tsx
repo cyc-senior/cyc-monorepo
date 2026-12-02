@@ -28,6 +28,26 @@ const WorkspaceContext = createContext<WorkspaceContextType | undefined>(
   undefined
 );
 
+/** The last workspace chosen in this browser, so a reload stays in it. */
+const LAST_WORKSPACE_KEY = "cyc:last-workspace";
+
+function readLastWorkspace(): string | null {
+  try {
+    return localStorage.getItem(LAST_WORKSPACE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the current workspace if it still exists, else the last chosen one, else the first. */
+function pickWorkspace(list: Workspace[], prev: Workspace | null): Workspace | null {
+  if (list.length === 0) return null;
+  const keep = prev && list.find((ws) => ws.id === prev.id);
+  if (keep) return keep;
+  const last = readLastWorkspace();
+  return list.find((ws) => ws.id === last) ?? list[0];
+}
+
 export function WorkspaceProvider({
   initialWorkspaces = [],
   children,
@@ -59,14 +79,7 @@ export function WorkspaceProvider({
       const list = await listWorkspaces();
 
       setWorkspaces(list);
-      setCurrentWorkspace((prev) => {
-        if (list.length === 0) return null;
-        if (prev) {
-          const matched = list.find((ws) => ws.id === prev.id);
-          if (matched) return matched;
-        }
-        return list[0];
-      });
+      setCurrentWorkspace((prev) => pickWorkspace(list, prev));
       return list;
     } catch (err) {
       console.error("Failed to fetch workspaces from GET /workspaces:", err);
@@ -89,14 +102,7 @@ export function WorkspaceProvider({
         const list = await listWorkspaces();
         if (!isMounted) return;
         setWorkspaces(list);
-        setCurrentWorkspace((prev) => {
-          if (list.length === 0) return null;
-          if (prev) {
-            const matched = list.find((ws) => ws.id === prev.id);
-            if (matched) return matched;
-          }
-          return list[0];
-        });
+        setCurrentWorkspace((prev) => pickWorkspace(list, prev));
       } catch (err) {
         console.error("Failed to fetch workspaces from GET /workspaces:", err);
         if (isMounted) {
@@ -116,6 +122,15 @@ export function WorkspaceProvider({
       isMounted = false;
     };
   }, [user, workspacesVersion]);
+
+  // Remember the choice for the next reload of this browser.
+  const currentId = currentWorkspace?.id;
+  useEffect(() => {
+    if (!currentId) return;
+    try {
+      localStorage.setItem(LAST_WORKSPACE_KEY, currentId);
+    } catch {}
+  }, [currentId]);
 
   // According to Figma Screen 9 Tester (Node 221:4357):
   // User is in Tester mode when they have no workspaces.

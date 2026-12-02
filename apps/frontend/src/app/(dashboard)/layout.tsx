@@ -10,6 +10,8 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { SidebarHeader } from "@/components/layout/SidebarHeader";
 import { MinimalNav } from "@/components/layout/MinimalNav";
 import { consumeReturnTo, rememberReturnTo } from "@/lib/return-to";
+import { cn } from "@/lib/utils";
+import { getProject } from "@/lib/project-client";
 
 function WorkspaceRedirectGuard() {
   const pathname = usePathname();
@@ -27,6 +29,35 @@ function WorkspaceRedirectGuard() {
       }
     }
   }, [workspaceLoading, workspaces.length, isPreWorkspaceRoute, pathname, router]);
+
+  return null;
+}
+
+/**
+ * A project page belongs to one workspace: show that one in the sidebar, also
+ * when the page is opened directly (reload, shared link) and the current
+ * workspace is still the default.
+ */
+function ProjectWorkspaceSync() {
+  const pathname = usePathname();
+  const { workspaces, currentWorkspace, setCurrentWorkspace } = useWorkspace();
+  const projectId = pathname.match(/^\/projects\/([0-9a-f-]{36})/)?.[1] ?? null;
+  const currentId = currentWorkspace?.id;
+
+  useEffect(() => {
+    if (!projectId || workspaces.length === 0) return;
+    let active = true;
+    getProject(projectId)
+      .then((project) => {
+        if (!active || project.workspaceId === currentId) return;
+        const owner = workspaces.find((ws) => ws.id === project.workspaceId);
+        if (owner) setCurrentWorkspace(owner);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [projectId, workspaces, currentId, setCurrentWorkspace]);
 
   return null;
 }
@@ -157,16 +188,22 @@ function RailSidebar({
           aria-hidden="true"
         />
       )}
-      {open && (
-        <div
-          role={pinned ? "dialog" : undefined}
-          aria-modal={pinned ? true : undefined}
-          aria-label="Sidebar"
-          className="fixed inset-y-0 left-0 z-50 shadow-lg animate-sidebar-in"
-        >
-          <AppSidebar collapsed={false} />
-        </div>
-      )}
+      {/* Always mounted, hidden while closed: its recent projects and story
+          steps load with the page, so the first peek is never empty (also
+          after a reload, when nothing is cached yet). */}
+      <div
+        role={pinned ? "dialog" : undefined}
+        aria-modal={pinned ? true : undefined}
+        aria-label="Sidebar"
+        aria-hidden={open ? undefined : true}
+        inert={!open}
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 shadow-lg",
+          open ? "animate-sidebar-in" : "invisible pointer-events-none"
+        )}
+      >
+        <AppSidebar collapsed={false} />
+      </div>
     </div>
   );
 }
@@ -225,6 +262,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     <div className="h-screen flex bg-background overflow-hidden">
       <Suspense fallback={null}>
         <WorkspaceRedirectGuard />
+        <ProjectWorkspaceSync />
         <DashboardSidebarWrapper
           collapsed={sidebarCollapsed}
           rail={rail}
