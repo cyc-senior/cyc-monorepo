@@ -10,12 +10,12 @@ import {
 import {
   concatMap,
   defer,
-  from,
   interval,
   map,
   merge,
   Observable,
   of,
+  switchMap,
   takeWhile,
 } from 'rxjs'
 
@@ -240,6 +240,7 @@ export class RoundsService {
     refresh = false,
   ): Promise<{
     status: string
+    jobId?: string
     prompt?: Record<string, unknown>
     error?: string | null
   }> {
@@ -263,6 +264,9 @@ export class RoundsService {
       )
     }
 
+    if (story.draftStatus === 'QUEUED' || story.draftStatus === 'RUNNING') {
+      return { status: story.draftStatus, jobId: story.draftJobId ?? undefined }
+    }
     if (
       !refresh &&
       story.draftPrompt &&
@@ -274,12 +278,8 @@ export class RoundsService {
         prompt: story.draftPrompt as Record<string, unknown>,
       }
     }
-
-    if (
-      !refresh &&
-      (story.draftStatus === 'QUEUED' || story.draftStatus === 'RUNNING')
-    ) {
-      return { status: story.draftStatus }
+    if (!refresh && story.draftStatus === 'CANCELLED') {
+      return { status: 'CANCELLED', error: story.draftError }
     }
 
     if (!this.drafter.configured) {
@@ -288,28 +288,90 @@ export class RoundsService {
       )
     }
 
-    await this.prisma.userStory.update({
-      where: { id: story.id },
-      data: { draftStatus: 'QUEUED', draftError: null },
+    const result = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.userStory.updateMany({
+        where: {
+          id: storyId,
+          projectId,
+          deletedAt: null,
+          draftStatus: { notIn: ['QUEUED', 'RUNNING'] },
+        },
+        data: { draftStatus: 'QUEUED', draftError: null },
+      })
+      if (!claimed.count) {
+        const current = await tx.userStory.findFirst({
+          where: { id: storyId, projectId, deletedAt: null },
+          select: { draftStatus: true, draftJobId: true },
+        })
+        if (!current) {
+          throw new NotFoundException('User story not found.')
+        }
+        return {
+          status: current.draftStatus,
+          jobId: current.draftJobId,
+          enqueue: false,
+        }
+      }
+      const run = await tx.promptDraftJob.create({
+        data: { storyId, modelName: this.drafter.model },
+        select: { id: true },
+      })
+      await tx.userStory.update({
+        where: { id: storyId },
+        data: { draftJobId: run.id },
+      })
+      await tx.auditLog.create({
+        data: {
+          projectId,
+          action: 'PromptDraftJob.create',
+          entityType: 'PromptDraftJob',
+          entityId: run.id,
+          changes: { storyId },
+        },
+      })
+      return { status: 'QUEUED', jobId: run.id, enqueue: true }
     })
 
+    const { jobId } = result
+    if (!result.enqueue || !jobId) {
+      return { status: result.status, jobId: jobId ?? undefined }
+    }
     try {
-      await this.draftQueue.enqueue(
-        { projectId, storyId, ...(personaId ? { personaId } : {}) },
-        refresh,
-      )
+      await this.draftQueue.enqueue({
+        projectId,
+        storyId,
+        runId: jobId,
+        personaId,
+      })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      await this.prisma.userStory.update({
-        where: { id: story.id },
-        data: { draftStatus: 'FAILED', draftError: message },
+      await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.promptDraftJob.updateMany({
+          where: { id: jobId, status: 'QUEUED' },
+          data: { status: 'FAILED', finishedAt: new Date() },
+        })
+        if (updated.count) {
+          await tx.userStory.updateMany({
+            where: { id: storyId, draftJobId: jobId },
+            data: { draftStatus: 'FAILED', draftError: message },
+          })
+          await tx.auditLog.create({
+            data: {
+              projectId,
+              action: 'PromptDraftJob.fail',
+              entityType: 'PromptDraftJob',
+              entityId: jobId,
+              changes: { storyId },
+            },
+          })
+        }
       })
       throw new ServiceUnavailableException(
         'Could not queue prompt drafting; try again shortly.',
       )
     }
 
-    return { status: 'QUEUED' }
+    return { status: 'QUEUED', jobId }
   }
 
   /**
@@ -325,46 +387,55 @@ export class RoundsService {
   ): Observable<MessageEvent> {
     const HEARTBEAT_MS = 15_000
 
-    const live = this.draftEvents.forStory(storyId).pipe(
-      concatMap((signal) => {
-        if (signal.kind === 'progress') {
-          return of<MessageEvent>({ data: signal.progress })
+    return defer(() =>
+      this.startDraftPrompt(projectId, storyId, personaId, refresh),
+    ).pipe(
+      switchMap((started) => {
+        if (started.status === 'SUCCEEDED' && started.prompt) {
+          return of(this.completedEvent(started.prompt))
         }
-        return defer(() => this.draftSnapshot(projectId, storyId))
+        if (started.status === 'CANCELLED') {
+          return of<MessageEvent>({
+            type: 'error',
+            data: started.error ?? 'Prompt drafting was cancelled.',
+          })
+        }
+        const { jobId } = started
+        if (!jobId) {
+          return of<MessageEvent>({
+            type: 'error',
+            data: 'Prompt draft is unavailable.',
+          })
+        }
+
+        const snapshot = () => this.draftSnapshot(projectId, storyId, jobId)
+        const live = this.draftEvents
+          .forRun(jobId)
+          .pipe(
+            concatMap((signal) =>
+              signal.kind === 'progress'
+                ? of<MessageEvent>({ data: signal.progress })
+                : defer(snapshot),
+            ),
+          )
+        const initial = defer(async () => {
+          const progress = await this.draftQueue.latestProgress(jobId)
+          const current = await snapshot()
+          return current.type === 'progress' && progress
+            ? { data: progress }
+            : current
+        })
+        const heartbeat = interval(HEARTBEAT_MS).pipe(
+          concatMap(snapshot),
+          map((current): MessageEvent =>
+            current.type === 'progress'
+              ? { type: 'heartbeat', data: { storyId } }
+              : current,
+          ),
+        )
+
+        return merge(live, initial, heartbeat)
       }),
-    )
-
-    const initial = defer(async () => {
-      const started = await this.startDraftPrompt(
-        projectId,
-        storyId,
-        personaId,
-        refresh,
-      )
-      if (started.status === 'SUCCEEDED' && started.prompt) {
-        return [this.completedEvent(started.prompt)]
-      }
-
-      const events: MessageEvent[] = [
-        {
-          data: {
-            status: 'Drafting your prompt with AI...',
-            stage: 'loading_inputs',
-          },
-        },
-      ]
-      const progress = await this.draftQueue.latestProgress(storyId)
-      if (progress) {
-        events.push({ data: progress })
-      }
-      return events
-    }).pipe(concatMap((events) => from(events)))
-
-    const heartbeat = interval(HEARTBEAT_MS).pipe(
-      map((): MessageEvent => ({ type: 'heartbeat', data: { storyId } })),
-    )
-
-    return merge(live, initial, heartbeat).pipe(
       takeWhile((event) => {
         if (event.type === 'error') {
           return false
@@ -378,12 +449,13 @@ export class RoundsService {
   private async draftSnapshot(
     projectId: string,
     storyId: string,
+    jobId: string,
   ): Promise<MessageEvent> {
     const story = await this.prisma.userStory.findFirst({
-      where: { id: storyId, projectId, deletedAt: null },
+      where: { id: storyId, projectId, draftJobId: jobId, deletedAt: null },
     })
     if (!story) {
-      return { type: 'error', data: 'User story not found.' }
+      return { type: 'error', data: 'This prompt draft is no longer current.' }
     }
     if (
       story.draftStatus === 'SUCCEEDED' &&
@@ -393,13 +465,14 @@ export class RoundsService {
     ) {
       return this.completedEvent(story.draftPrompt as Record<string, unknown>)
     }
-    if (story.draftStatus === 'FAILED') {
+    if (story.draftStatus === 'FAILED' || story.draftStatus === 'CANCELLED') {
       return {
         type: 'error',
         data: story.draftError ?? 'Drafting the prompt failed.',
       }
     }
     return {
+      type: 'progress',
       data: {
         status: 'Drafting your prompt with AI...',
         stage: 'drafting',

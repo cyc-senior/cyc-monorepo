@@ -55,7 +55,6 @@ export class StoryDrafter {
       messages: this.messages(input),
       schemaName: 'user_stories',
       schema: storiesJsonSchema,
-      model: this.llm.analysisModel,
       temperature: 0.6,
       signal: hooks.signal,
       onThoughtDelta: (_chunk, thought) =>

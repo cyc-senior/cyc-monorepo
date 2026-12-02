@@ -37,8 +37,8 @@ export class PromptDraftEvents
     )
   }
 
-  forStory(storyId: string): Observable<PromptDraftSignal> {
-    const targetId = promptDraftJobId(storyId)
+  forRun(runId: string): Observable<PromptDraftSignal> {
+    const targetId = promptDraftJobId(runId)
     return this.signals.pipe(filter((signal) => signal.jobId === targetId))
   }
 
@@ -65,6 +65,11 @@ export class PromptDraftEvents
 
   @OnQueueEvent('failed')
   onFailed({ jobId }: { jobId: string }): void {
+    this.changed(jobId)
+  }
+
+  @OnQueueEvent('removed')
+  onRemoved({ jobId }: { jobId: string }): void {
     this.changed(jobId)
   }
 

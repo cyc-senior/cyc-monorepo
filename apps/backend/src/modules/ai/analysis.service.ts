@@ -157,7 +157,7 @@ export class AnalysisService {
           requestedById: userId,
           idempotencyKey: dto.idempotencyKey,
           modelProvider: this.llm.provider,
-          modelName: this.llm.analysisModel,
+          modelName: this.llm.model,
           inputFeedbackIds: feedback.map((f) => f.id),
         },
         include: COUNTS,

@@ -11,11 +11,13 @@ import {
   PROMPT_DRAFT_QUEUE,
   PromptDraftJobData,
   PromptDraftProgress,
+  thoughtTail,
 } from './generation.constants'
 import { LlmNotConfiguredError } from './llm-not-configured.error'
 import { PromptDrafter } from './prompt-drafter'
 
 const PROGRESS_THROTTLE_MS = 400
+const CANCEL_POLL_MS = 1_000
 
 /**
  * Runs structured prompt drafting jobs from the `prompt-draft` queue so
@@ -65,69 +67,109 @@ export class PromptDraftProcessor
 
   async process(job: Job<PromptDraftJobData>): Promise<void> {
     const { projectId, storyId, personaId } = job.data
-
-    if (!this.drafter.configured) {
-      await this.markFailed(
-        storyId,
-        'LLM provider is not configured on the backend. Please verify LLM_BASE_URL and LLM_API_KEY.',
-      )
-      throw new UnrecoverableError('LLM provider is not configured.')
-    }
-
-    await this.prisma.userStory.updateMany({
-      where: { id: storyId, projectId },
-      data: { draftStatus: 'RUNNING', draftError: null },
-    })
-
-    const [story, intent, persona] = await Promise.all([
-      this.prisma.userStory.findFirst({
-        where: { id: storyId, projectId, deletedAt: null },
-      }),
-      this.prisma.designIntent.findFirst({
-        where: { projectId },
-        orderBy: { version: 'desc' },
-      }),
-      personaId
-        ? this.prisma.userPersona.findFirst({
-            where: { id: personaId, projectId },
-          })
-        : this.prisma.userPersona.findFirst({
-            where: { projectId },
-            orderBy: { createdAt: 'asc' },
-          }),
-    ])
-
-    if (!story) {
-      throw new UnrecoverableError('User story not found.')
-    }
-
-    const reportProgress = (progress: PromptDraftProgress) => {
-      void job.updateProgress(progress).catch(() => undefined)
-    }
-
-    reportProgress({
-      status: 'Drafting your prompt with AI...',
-      stage: 'drafting',
-    })
-
-    let lastSent = 0
-    const throttled = (progress: PromptDraftProgress) => {
-      const now = Date.now()
-      if (now - lastSent < PROGRESS_THROTTLE_MS) {
-        return
+    const runId = job.data.runId ?? storyId
+    const claimed = await this.prisma.$transaction(async (tx) => {
+      const run = await tx.promptDraftJob.findUnique({
+        where: { id: runId, storyId, story: { projectId, draftJobId: runId } },
+        select: { startedAt: true },
+      })
+      if (!run) {
+        return false
       }
-      lastSent = now
-      reportProgress(progress)
+      const updated = await tx.promptDraftJob.updateMany({
+        where: { id: runId, status: { in: ['QUEUED', 'RUNNING'] } },
+        data: {
+          status: 'RUNNING',
+          modelName: this.drafter.model,
+          startedAt: run.startedAt ?? new Date(),
+        },
+      })
+      if (!updated.count) {
+        return false
+      }
+      await tx.userStory.updateMany({
+        where: { id: storyId, draftJobId: runId },
+        data: { draftStatus: 'RUNNING', draftError: null },
+      })
+      if (!run.startedAt) {
+        await tx.auditLog.create({
+          data: {
+            projectId,
+            action: 'PromptDraftJob.start',
+            entityType: 'PromptDraftJob',
+            entityId: runId,
+            changes: { storyId },
+          },
+        })
+      }
+      return true
+    })
+    if (!claimed) {
+      return
     }
 
-    let lastThought = ''
-    let thoughtStartedAt = 0
-    let thoughtDurationSeconds: number | undefined
+    const abort = new AbortController()
+    const watcher = setInterval(() => {
+      void this.prisma.promptDraftJob
+        .findUnique({ where: { id: runId }, select: { status: true } })
+        .then((run) => {
+          if (!run || run.status === 'CANCELLED') {
+            abort.abort()
+          }
+        })
+        .catch(() => undefined)
+    }, CANCEL_POLL_MS)
 
     try {
+      const [story, intent, persona] = await Promise.all([
+        this.prisma.userStory.findFirst({
+          where: { id: storyId, projectId, deletedAt: null },
+        }),
+        this.prisma.designIntent.findFirst({
+          where: { projectId },
+          orderBy: { version: 'desc' },
+        }),
+        personaId
+          ? this.prisma.userPersona.findFirst({
+              where: { id: personaId, projectId },
+            })
+          : this.prisma.userPersona.findFirst({
+              where: { projectId },
+              orderBy: { createdAt: 'asc' },
+            }),
+      ])
+
+      if (!story) {
+        throw new UnrecoverableError('User story not found.')
+      }
+
+      const reportProgress = (progress: PromptDraftProgress) => {
+        void job.updateProgress(progress).catch(() => undefined)
+      }
+
+      reportProgress({
+        status: 'Drafting your prompt with AI...',
+        stage: 'drafting',
+      })
+
+      let lastSent = 0
+      const throttled = (progress: PromptDraftProgress) => {
+        const now = Date.now()
+        if (now - lastSent < PROGRESS_THROTTLE_MS) {
+          return
+        }
+        lastSent = now
+        reportProgress(progress)
+      }
+
+      let lastThought = ''
+      let thoughtStartedAt = 0
+      let thoughtDurationSeconds: number | undefined
+
       const parsed = await this.drafter.draft(
         { story, intent, persona },
         {
+          signal: abort.signal,
           onThought: (thought) => {
             if (!thoughtStartedAt) {
               thoughtStartedAt = Date.now()
@@ -136,7 +178,7 @@ export class PromptDraftProcessor
             throttled({
               status: 'Reasoning about prompt strategy...',
               stage: 'llm_streaming',
-              thought,
+              thought: thoughtTail(thought),
               thoughtChars: thought.length,
             })
           },
@@ -176,34 +218,79 @@ export class PromptDraftProcessor
           : { thoughtDurationSeconds }),
       }
 
-      await this.prisma.userStory.update({
-        where: { id: story.id },
-        data: {
-          draftPrompt: savedDraft as Prisma.InputJsonValue,
-          draftStatus: 'SUCCEEDED',
-          draftError: null,
-        },
-      })
+      const saved = await this.settle(
+        runId,
+        projectId,
+        storyId,
+        'SUCCEEDED',
+        null,
+        savedDraft as Prisma.InputJsonValue,
+      )
+      if (!saved) {
+        throw new UnrecoverableError('Prompt drafting was cancelled.')
+      }
       this.logger.log(logEvent('prompt_draft.succeeded', { story: storyId }))
     } catch (err: unknown) {
       const message = errorText(err)
-      const isFinalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1)
-      if (err instanceof LlmNotConfiguredError || isFinalAttempt) {
-        await this.markFailed(storyId, message)
+      if (abort.signal.aborted) {
+        throw new UnrecoverableError('Prompt drafting was cancelled.')
       }
-      if (err instanceof LlmNotConfiguredError) {
+      const permanent =
+        err instanceof LlmNotConfiguredError ||
+        err instanceof UnrecoverableError
+      const final =
+        permanent || job.attemptsMade + 1 >= (job.opts.attempts ?? 1)
+      const changed = await this.settle(
+        runId,
+        projectId,
+        storyId,
+        final ? 'FAILED' : 'QUEUED',
+        message,
+      )
+      if (permanent || !changed) {
         throw new UnrecoverableError(message)
       }
       throw err
+    } finally {
+      clearInterval(watcher)
     }
   }
 
-  private async markFailed(storyId: string, message: string): Promise<void> {
-    await this.prisma.userStory
-      .update({
-        where: { id: storyId },
-        data: { draftStatus: 'FAILED', draftError: message },
+  private async settle(
+    runId: string,
+    projectId: string,
+    storyId: string,
+    status: 'SUCCEEDED' | 'FAILED' | 'QUEUED',
+    error: string | null,
+    prompt?: Prisma.InputJsonValue,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.promptDraftJob.updateMany({
+        where: { id: runId, status: 'RUNNING' },
+        data: { status, finishedAt: status === 'QUEUED' ? null : new Date() },
       })
-      .catch(() => undefined)
+      if (!updated.count) {
+        return false
+      }
+      await tx.userStory.updateMany({
+        where: { id: storyId, draftJobId: runId },
+        data: { draftStatus: status, draftError: error, draftPrompt: prompt },
+      })
+      if (status !== 'QUEUED') {
+        await tx.auditLog.create({
+          data: {
+            projectId,
+            action:
+              status === 'SUCCEEDED'
+                ? 'PromptDraftJob.complete'
+                : 'PromptDraftJob.fail',
+            entityType: 'PromptDraftJob',
+            entityId: runId,
+            changes: { storyId },
+          },
+        })
+      }
+      return true
+    })
   }
 }

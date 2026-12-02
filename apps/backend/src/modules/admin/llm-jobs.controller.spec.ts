@@ -6,6 +6,7 @@ import { JwtModule, JwtService } from '@nestjs/jwt'
 import { Test } from '@nestjs/testing'
 import request from 'supertest'
 
+import { HttpCacheService } from '../../cache/http-cache.service'
 import { PrismaService } from '../../prisma/prisma.service'
 import { AI_TASK_QUEUE } from '../ai/ai.constants'
 import { API_AUDIENCE, JWT_ISSUER } from '../auth/auth.constants'
@@ -26,6 +27,7 @@ const secret = 'observer-tests-only-secret'
 
 describe('LLM job observer', () => {
   const prisma = { user: { findUnique: jest.fn() }, $queryRaw: jest.fn() }
+  const transacts = jest.fn()
   const drafts = {
     client: Promise.resolve({ status: 'ready' }),
     getJob: jest.fn(),
@@ -48,7 +50,11 @@ describe('LLM job observer', () => {
         PlatformAdminGuard,
         LlmJobsService,
         { provide: ConfigService, useValue: { get: () => secret } },
-        { provide: PrismaService, useValue: prisma },
+        {
+          provide: PrismaService,
+          useValue: { ...prisma, $transaction: transacts },
+        },
+        { provide: HttpCacheService, useValue: { invalidate: jest.fn() } },
         { provide: getQueueToken(DESIGN_GENERATION_QUEUE), useValue: {} },
         { provide: getQueueToken(PROMPT_DRAFT_QUEUE), useValue: drafts },
         { provide: getQueueToken(AI_TASK_QUEUE), useValue: {} },
@@ -85,7 +91,78 @@ describe('LLM job observer', () => {
     })
 
     await request(app.getHttpServer()).get(PATH).set(bearer).expect(403)
+    await request(app.getHttpServer())
+      .post(`${PATH}/prompt-draft/${ID}/terminate`)
+      .set(bearer)
+      .expect(403)
     expect(prisma.$queryRaw).not.toHaveBeenCalled()
+    expect(transacts).not.toHaveBeenCalled()
+  })
+
+  it('commits prompt cancellation and its actor in one transaction before removing the queued job', async () => {
+    prisma.user.findUnique.mockResolvedValue({ isPlatformAdmin: true })
+    const remove = jest.fn()
+    const audit = jest.fn()
+    const updateDraft = jest.fn().mockResolvedValue({ count: 1 })
+    const updateStory = jest.fn()
+    transacts.mockImplementation((work) =>
+      work({
+        $queryRaw: jest
+          .fn()
+          .mockResolvedValue([{ projectId: 'project', subjectId: 'story' }]),
+        promptDraftJob: { updateMany: updateDraft },
+        userStory: { updateMany: updateStory },
+        auditLog: { create: audit },
+      }),
+    )
+    drafts.getJob.mockResolvedValue({ getState: async () => 'waiting', remove })
+
+    await request(app.getHttpServer())
+      .post(`${PATH}/prompt-draft/${ID}/terminate`)
+      .set(bearer)
+      .expect(204)
+
+    expect(updateDraft).toHaveBeenCalledWith({
+      where: { id: ID, status: { in: ['QUEUED', 'RUNNING'] } },
+      data: { status: 'CANCELLED', finishedAt: expect.any(Date) },
+    })
+    expect(updateStory).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { draftJobId: ID } }),
+    )
+    expect(audit).toHaveBeenCalledWith({
+      data: {
+        projectId: 'project',
+        actorId: ID,
+        entityId: ID,
+        entityType: 'PromptDraftJob',
+        action: 'PromptDraftJob.terminate',
+        changes: { storyId: 'story' },
+      },
+    })
+    expect(remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles completion winning the race with termination', async () => {
+    prisma.user.findUnique.mockResolvedValue({ isPlatformAdmin: true })
+    const audit = jest.fn()
+    transacts.mockImplementation((work) =>
+      work({
+        $queryRaw: jest
+          .fn()
+          .mockResolvedValue([{ projectId: 'project', status: 'RUNNING' }]),
+        storyGeneration: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        auditLog: { create: audit },
+      }),
+    )
+
+    await request(app.getHttpServer())
+      .post(`${PATH}/story-generation/${ID}/terminate`)
+      .set(bearer)
+      .expect(409)
+
+    expect(audit).not.toHaveBeenCalled()
   })
 
   it('rechecks platform access on every request and prevents caching', async () => {

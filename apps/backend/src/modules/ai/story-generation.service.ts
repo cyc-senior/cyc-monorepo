@@ -134,7 +134,7 @@ export class StoryGenerationService {
           count: dto.count ?? 3,
           idempotencyKey: dto.idempotencyKey,
           modelProvider: this.llm.provider,
-          modelName: this.llm.analysisModel,
+          modelName: this.llm.model,
           inputSnapshot: input as unknown as Prisma.InputJsonObject,
         },
         include: WITH_STORIES,

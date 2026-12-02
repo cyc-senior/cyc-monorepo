@@ -81,7 +81,6 @@ export class FeedbackAnalyzer {
       messages,
       schemaName: 'feedback_analysis',
       schema: analysisJsonSchema,
-      model: this.llm.analysisModel,
       temperature: 0.2,
       signal: hooks.signal,
       onThoughtDelta: (_chunk, thought) =>

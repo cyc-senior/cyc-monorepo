@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer'
-import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator'
+import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator'
 
 const JOB_KINDS = [
   'design-generation',
@@ -17,6 +17,14 @@ const JOB_STATUSES = [
 
 export type LlmJobKind = (typeof JOB_KINDS)[number]
 export type LlmJobStatus = (typeof JOB_STATUSES)[number]
+
+export class LlmJobParamsDto {
+  @IsIn(JOB_KINDS)
+  kind: LlmJobKind
+
+  @IsUUID()
+  id: string
+}
 
 export class LlmJobsQueryDto {
   @IsOptional()

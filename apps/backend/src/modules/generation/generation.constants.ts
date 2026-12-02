@@ -7,6 +7,8 @@ export const PROMPT_DRAFT_QUEUE = 'prompt-draft'
 export interface PromptDraftJobData {
   projectId: string
   storyId: string
+  /** Omitted only by jobs queued before draft runs had their own id. */
+  runId?: string
   personaId?: string
 }
 
@@ -27,8 +29,8 @@ export const PROMPT_DRAFT_JOB_OPTIONS: JobsOptions = {
   removeOnFail: { age: 3600, count: 500 },
 }
 
-export function promptDraftJobId(storyId: string): string {
-  return `draft-${storyId}`
+export function promptDraftJobId(runId: string): string {
+  return `draft-${runId}`
 }
 
 /** What a queued job carries; everything else is read from the database. */

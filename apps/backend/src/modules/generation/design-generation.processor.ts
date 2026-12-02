@@ -45,6 +45,7 @@ import {
 } from './generation.constants'
 import { GenerationQueue } from './generation-queue.service'
 import { LlmNotConfiguredError } from './llm-not-configured.error'
+import { LlmClient } from './llm.client'
 import { PersonaSynthesizer } from './persona-synthesizer'
 
 export interface DesignGenerationResult {
@@ -62,7 +63,7 @@ interface PersonaArtifact {
 }
 
 /** While generating, check this often whether the job was cancelled. */
-const CANCEL_POLL_MS = 3_000
+const CANCEL_POLL_MS = 1_000
 /** Streamed progress is relayed at most this often. */
 const PROGRESS_THROTTLE_MS = 500
 const VARIANT_LABELS = 'ABCDEFGH'
@@ -93,6 +94,7 @@ export class DesignGenerationProcessor
     private readonly access: AccessService,
     private readonly personas: PersonaSynthesizer,
     private readonly audit: AuditService,
+    private readonly llm: LlmClient,
   ) {
     super()
     this.restarts = config.get('DESIGN_VARIANT_RESTARTS', { infer: true })
@@ -225,34 +227,38 @@ export class DesignGenerationProcessor
 
       return { variantIds: [], failedVariants: 0, personaId: null }
     }
-    const claimed = await this.prisma.generationJob.updateMany({
-      where: { id, status: { in: ['QUEUED', 'RUNNING'] } },
-      data: {
-        status: 'RUNNING',
-        startedAt: row.startedAt ?? new Date(),
-        error: null,
-      },
+    const claimed = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.generationJob.updateMany({
+        where: { id, status: { in: ['QUEUED', 'RUNNING'] } },
+        data: {
+          status: 'RUNNING',
+          startedAt: row.startedAt ?? new Date(),
+          modelName: this.llm.model,
+          modelProvider: this.llm.provider,
+          error: null,
+        },
+      })
+      if (updated.count && !row.startedAt) {
+        await tx.auditLog.create({
+          data: {
+            projectId,
+            action: 'GenerationJob.start',
+            entityType: 'GenerationJob',
+            entityId: id,
+            changes: {
+              roundId: row.roundId,
+              refinement: row.baseVariantId !== null,
+              variantCount: row.variantCount,
+            },
+          },
+        })
+      }
+      return updated.count > 0
     })
-    if (claimed.count === 0) {
-      // Cancelled (or already finished) before it ran.
+    if (!claimed) {
       return { variantIds: [], failedVariants: 0, personaId: null }
     }
     await this.cache.invalidate(projectId)
-    if (!row.startedAt) {
-      // First pickup (not a retry): the project's activity shows it working.
-      await this.audit.record({
-        projectId,
-        actorId: null,
-        action: 'GenerationJob.start',
-        entityType: 'GenerationJob',
-        entityId: id,
-        changes: {
-          roundId: row.roundId,
-          refinement: row.baseVariantId !== null,
-          variantCount: row.variantCount,
-        },
-      })
-    }
     this.logger.log(
       logEvent('generation.started', {
         job: id,
@@ -398,9 +404,18 @@ export class DesignGenerationProcessor
       },
     )
     try {
-      const created = await this.prisma.userPersona.create({
-        data: { ...persona, projectId, origin: 'AI', generationJobId: id },
-        select: { id: true },
+      const created = await this.prisma.$transaction(async (tx) => {
+        const active = await tx.generationJob.updateMany({
+          where: { id, status: 'RUNNING' },
+          data: { status: 'RUNNING' },
+        })
+        if (!active.count) {
+          throw new UnrecoverableError('Cancelled.')
+        }
+        return tx.userPersona.create({
+          data: { ...persona, projectId, origin: 'AI', generationJobId: id },
+          select: { id: true },
+        })
       })
       await this.cache.invalidate(projectId)
       this.logger.log(
@@ -410,6 +425,9 @@ export class DesignGenerationProcessor
       return { id: created.id, persona, usage, thought }
     } catch (error) {
       // A concurrent attempt saved it first (unique per job): use that one.
+      if (error instanceof UnrecoverableError) {
+        throw error
+      }
       const raced = await this.prisma.userPersona.findUnique({
         where: { generationJobId: id },
       })
@@ -594,8 +612,8 @@ export class DesignGenerationProcessor
     )
     if (passed.length === 0) {
       // Keep the per-variant issues; fail() then marks the job FAILED.
-      await this.prisma.generationJob.update({
-        where: { id },
+      await this.prisma.generationJob.updateMany({
+        where: { id, status: 'RUNNING' },
         data: { outputMetadata: metadata },
       })
       throw new UnrecoverableError(
