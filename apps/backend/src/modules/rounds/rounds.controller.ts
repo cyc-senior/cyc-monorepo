@@ -23,6 +23,7 @@ import { Permission } from '../access/permissions'
 import { AuditAction, AuditEntity } from '../audit/audit.decorators'
 import { CurrentUser } from '../auth/decorators/current-user.decorator'
 import {
+  CancelDraftPromptQueryDto,
   CreateDesignRoundDto,
   DesignRoundDto,
   DesignRoundQueryDto,
@@ -67,6 +68,22 @@ export class RoundsController {
       query.personaId,
       query.refresh,
     )
+  }
+
+  /**
+   * Stops a story's queued or running AI prompt draft.
+   *
+   * @throws {409} No draft is queued or running.
+   */
+  @Post('draft-prompt/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Authorize(Permission.DesignWrite)
+  cancelDraftPrompt(
+    @UuidParam('projectId') projectId: string,
+    @Query() query: CancelDraftPromptQueryDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.rounds.cancelDraftPrompt(projectId, query.storyId, userId)
   }
 
   /**

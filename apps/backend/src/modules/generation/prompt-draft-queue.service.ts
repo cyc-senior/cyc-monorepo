@@ -49,6 +49,24 @@ export class PromptDraftQueue {
     this.logger.log(logEvent('prompt_draft.queued', { story: data.storyId }))
   }
 
+  /** The queue's view of a draft: a BullMQ job state, or `missing`. */
+  async state(runId: string): Promise<string> {
+    const job = await this.queue.getJob(promptDraftJobId(runId))
+
+    return job ? job.getState() : 'missing'
+  }
+
+  /**
+   * Takes a draft that has not started off the queue. A running one is left
+   * alone: its worker notices the cancellation and stops.
+   */
+  async withdraw(runId: string): Promise<void> {
+    const job = await this.queue.getJob(promptDraftJobId(runId))
+    if (job && ((await job.isWaiting()) || (await job.isDelayed()))) {
+      await job.remove().catch(() => undefined)
+    }
+  }
+
   /** Latest progress reported by an active prompt-draft job in Redis, if any. */
   async latestProgress(runId: string): Promise<PromptDraftProgress | null> {
     const job = await this.queue

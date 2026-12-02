@@ -3,6 +3,7 @@ import {
   ApiPropertyOptional,
   OmitType,
   PartialType,
+  PickType,
 } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
 import {
@@ -56,6 +57,11 @@ export class DraftPromptQueryDto {
   @IsBoolean()
   refresh?: boolean
 }
+
+/** Query of `POST .../rounds/draft-prompt/cancel`. */
+export class CancelDraftPromptQueryDto extends PickType(DraftPromptQueryDto, [
+  'storyId',
+] as const) {}
 
 export class UpdateDesignRoundDto extends PartialType(
   OmitType(CreateDesignRoundDto, ['storyId'] as const),

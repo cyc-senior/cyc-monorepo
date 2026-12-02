@@ -18,6 +18,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { HugeIcon } from "@/components/ui/huge-icon";
 import {
   Tick02Icon,
@@ -121,6 +129,9 @@ function ReviewStructuredPromptContent() {
     outputTokens,
     thoughtDurationSeconds,
     retry: handleRetry,
+    stop: stopDraft,
+    stopped,
+    stalled,
   } = useDraftPrompt(projectId, storyId, (p) => {
     if (p.goal) setGoalText(p.goal);
     if (p.problem) setProblemText(p.problem);
@@ -210,6 +221,16 @@ function ReviewStructuredPromptContent() {
     handleRetry();
   };
 
+  const [confirmStop, setConfirmStop] = React.useState(false);
+  const [isStopping, setIsStopping] = React.useState(false);
+  const handleStopDraft = async () => {
+    setIsStopping(true);
+    const failure = await stopDraft();
+    setIsStopping(false);
+    setConfirmStop(false);
+    setFormError(failure);
+  };
+
   const handleApproveAndGenerate = async () => {
     if (!storyId) return;
 
@@ -285,14 +306,15 @@ function ReviewStructuredPromptContent() {
         ? `${selectedPersona.name}${selectedPersona.age ? `, ${selectedPersona.age}` : ""}. ${selectedPersona.shortDescription || ""}`
         : "Target end user.";
 
-      const job = await startGenerationJob(projectId, roundId, {
+      await startGenerationJob(projectId, roundId, {
         prompt: `Goal: ${goalText}. User: ${personaSummary}. Problem: ${problemText}. Constraints: ${mustUseText}. Variant A: ${designAName} (${designADesc}). Variant B: ${designBName} (${designBDesc}). Evaluation: ${comparisonQuestion}.`,
         storyIds: [storyId],
         personaIds: selectedPersonaId ? [selectedPersonaId] : personasByPriority.slice(0, 5).map((p) => p.id),
         synthesizePersona: Boolean(!selectedPersonaId && personas.length === 0),
       });
 
-      router.push(`/projects/${projectId}/rounds/${roundId}/generate?job=${job.id}`);
+      // The build is followed in the round's chat, design by design.
+      router.push(`/projects/${projectId}/rounds/${roundId}/refine`);
     } catch (err: unknown) {
       const fallback = "Couldn't start the generation.";
       const server = serverFieldErrors(err, ["prompt"], { fallback });
@@ -344,9 +366,9 @@ function ReviewStructuredPromptContent() {
       </div>
 
       {error && (
-        <Alert variant="destructive">
+        <Alert variant={stopped ? "default" : "destructive"}>
           <HugeIcon icon={Alert02Icon} size={16} />
-          <AlertTitle>Generation error</AlertTitle>
+          <AlertTitle>{stopped ? "Drafting stopped" : "Generation error"}</AlertTitle>
           <AlertDescription className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2">
             <span className="leading-relaxed">{error}</span>
             <Button
@@ -354,10 +376,34 @@ function ReviewStructuredPromptContent() {
               size="sm"
               onClick={handleRetryDraft}
               disabled={isLoading}
-              className="h-8 gap-1.5 self-start sm:self-auto border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer shrink-0"
+              className={cn(
+                "h-8 gap-1.5 self-start sm:self-auto cursor-pointer shrink-0",
+                !stopped &&
+                  "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              )}
             >
               <HugeIcon icon={isLoading ? Loading03Icon : RefreshIcon} size={14} className={cn(isLoading && "animate-spin")} />
-              <span>{isLoading ? "Retrying..." : "Try again"}</span>
+              <span>{isLoading ? "Retrying..." : stopped ? "Draft again" : "Try again"}</span>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {isLoading && stalled && (
+        <Alert>
+          <HugeIcon icon={Alert02Icon} size={16} />
+          <AlertTitle>No update from the AI for 2 minutes</AlertTitle>
+          <AlertDescription className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2">
+            <span className="leading-relaxed">
+              It may be waiting for a free AI worker, or it may be stuck. Keep waiting, or stop and draft again.
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmStop(true)}
+              className="h-8 self-start sm:self-auto cursor-pointer shrink-0"
+            >
+              Stop drafting
             </Button>
           </AlertDescription>
         </Alert>
@@ -806,6 +852,17 @@ function ReviewStructuredPromptContent() {
           </Link>
         </Button>
 
+        {isLoading && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setConfirmStop(true)}
+            className="ml-auto mr-2 rounded-[10px] h-8 px-3 font-medium text-sm cursor-pointer"
+          >
+            Stop drafting
+          </Button>
+        )}
+
         <Button
           onClick={handleApproveAndGenerate}
           disabled={isGenerating || isLoading}
@@ -815,6 +872,25 @@ function ReviewStructuredPromptContent() {
           <span>{isGenerating ? "Generating variants..." : "Approve & generate A and B"}</span>
         </Button>
       </div>
+
+      <Dialog open={confirmStop} onOpenChange={(open) => !isStopping && setConfirmStop(open)}>
+        <DialogContent className="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>Stop drafting?</DialogTitle>
+            <DialogDescription>
+              The AI stops writing this prompt and its progress is lost. You can draft it again any time.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmStop(false)} disabled={isStopping}>
+              Keep drafting
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void handleStopDraft()} disabled={isStopping}>
+              {isStopping ? "Stopping…" : "Stop drafting"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
