@@ -1,3 +1,4 @@
+import { getQueueToken } from '@nestjs/bullmq'
 import { Module } from '@nestjs/common'
 import { Subject } from 'rxjs'
 import { filter } from 'rxjs/operators'
@@ -8,6 +9,14 @@ import {
 } from './../src/modules/generation/generation-events.service'
 import { GenerationQueue } from './../src/modules/generation/generation-queue.service'
 import { LlmClient } from './../src/modules/generation/llm.client'
+import {
+  DESIGN_GENERATION_QUEUE,
+  PROMPT_DRAFT_QUEUE,
+} from '../src/modules/generation/generation.constants'
+
+const queueTokens = [DESIGN_GENERATION_QUEUE, PROMPT_DRAFT_QUEUE].map(
+  getQueueToken,
+)
 
 /** In-memory stand-ins for the BullMQ-backed generation module (no Redis). */
 export const fakeGeneration = {
@@ -18,6 +27,10 @@ export const fakeGeneration = {
 
 @Module({
   providers: [
+    ...queueTokens.map((provide) => ({
+      provide,
+      useValue: { getJob: jest.fn() },
+    })),
     { provide: GenerationQueue, useValue: fakeGeneration.queue },
     {
       provide: GenerationEvents,
@@ -28,6 +41,6 @@ export const fakeGeneration = {
     },
     { provide: LlmClient, useValue: fakeGeneration.llm },
   ],
-  exports: [GenerationQueue, GenerationEvents, LlmClient],
+  exports: [GenerationQueue, GenerationEvents, LlmClient, ...queueTokens],
 })
 export class FakeGenerationModule {}

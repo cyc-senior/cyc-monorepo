@@ -9,6 +9,8 @@ export class UserResponseDto {
 
   emailVerified: boolean
 
+  isPlatformAdmin: boolean
+
   name: string | null
 
   image: string | null

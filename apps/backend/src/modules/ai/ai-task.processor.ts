@@ -412,18 +412,22 @@ export class AiTaskProcessor
     }, CANCEL_POLL_MS)
     const timeout = AbortSignal.timeout(AI_TASK_TIMEOUT_MS)
     let lastSent = 0
+    let lastStage: AiProgress['stage'] | undefined
 
     return {
       signal: AbortSignal.any([abort.signal, timeout]),
       progress: (progress: AiProgress) => {
         const now = Date.now()
         if (
-          progress.receivedChars !== undefined &&
+          progress.stage === lastStage &&
+          (progress.receivedChars !== undefined ||
+            progress.thoughtChars !== undefined) &&
           now - lastSent < PROGRESS_THROTTLE_MS
         ) {
           return
         }
         lastSent = now
+        lastStage = progress.stage
         void job.updateProgress(progress).catch(() => undefined)
       },
       /** Cancelled by a person (a timeout is a transient failure, not a cancellation). */

@@ -42,7 +42,12 @@ export function streamJob(
       signal.kind === 'progress'
         ? of<MessageEvent>({
             type: 'progress',
-            data: { jobId, ...signal.progress },
+            data: {
+              jobId,
+              stage: signal.progress.stage,
+              receivedChars: signal.progress.receivedChars,
+              message: signal.progress.message,
+            },
           })
         : defer(snapshot),
     ),

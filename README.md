@@ -90,6 +90,20 @@ minutes (`JWT_ACCESS_TTL_SECONDS`); run the command again for a new one.
 `pnpm db:seed` and `pnpm dev:token` refuse to run unless `NODE_ENV=development`
 (set in `.env.example`).
 
+### Admin portal
+
+The sidebar shows **Admin portal** for platform admins. The **LLM jobs** page
+shows design generation, prompt drafting, story generation, and feedback
+analysis across workspaces. It polls for current stages and shows a bounded
+excerpt when the configured model streams reasoning. Prompt drafting shows the
+latest run per story.
+
+Apply the database migrations before starting the updated backend.
+`pnpm db:seed` grants the development admin account access. In deployed
+environments, grant access to an existing user by setting
+`users."isPlatformAdmin"` to `true` through database administration. Workspace
+roles do not grant platform access.
+
 ### Google sign-in (optional, to test the real flow)
 
 1. In Google Cloud Console, create a _Web application_ OAuth client.
