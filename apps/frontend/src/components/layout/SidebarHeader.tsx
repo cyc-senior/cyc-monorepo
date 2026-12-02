@@ -57,7 +57,7 @@ export function SidebarHeader({ onToggleSidebar }: SidebarHeaderProps) {
       return [{ label: "Reports" }];
     }
     if (pathname === "/admin/llm-jobs") {
-      return [{ label: "Admin portal" }, { label: "LLM jobs" }];
+      return [{ label: "LLM jobs" }];
     }
 
     // Project sub-routes: /projects/[projectId]/...

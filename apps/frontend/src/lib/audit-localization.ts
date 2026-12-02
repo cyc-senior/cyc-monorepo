@@ -131,9 +131,33 @@ export function localizeAuditLog(log: AuditLogItem): LocalizedAuditItem {
     // Story Generations
     case "StoryGeneration.create":
       return {
-        title: "AI story generation started",
+        title: "AI story generation queued",
         badge: "AI",
         iconType: "ai",
+      };
+    case "StoryGeneration.start":
+      return {
+        title: "AI is drafting user stories",
+        badge: "AI",
+        iconType: "ai",
+      };
+    case "StoryGeneration.complete":
+      return {
+        title: "AI user story drafts ready",
+        badge: "AI",
+        iconType: "tick",
+      };
+    case "StoryGeneration.fail":
+      return {
+        title: "AI story generation failed",
+        badge: "AI",
+        iconType: "alert",
+      };
+    case "StoryGeneration.terminate":
+      return {
+        title: "Platform admin terminated AI story generation",
+        badge: "AI",
+        iconType: "alert",
       };
     case "StoryGeneration.cancel":
       return {
@@ -170,6 +194,38 @@ export function localizeAuditLog(log: AuditLogItem): LocalizedAuditItem {
       };
 
     // AI Generation Jobs
+    case "PromptDraftJob.create":
+      return {
+        title: "AI prompt drafting queued",
+        badge: "AI",
+        iconType: "ai",
+      };
+    case "PromptDraftJob.start":
+      return {
+        title: "AI is drafting a design prompt",
+        badge: "AI",
+        iconType: "ai",
+      };
+    case "PromptDraftJob.complete":
+      return { title: "AI design prompt ready", badge: "AI", iconType: "tick" };
+    case "PromptDraftJob.fail":
+      return {
+        title: "AI prompt drafting failed",
+        badge: "AI",
+        iconType: "alert",
+      };
+    case "PromptDraftJob.terminate":
+      return {
+        title: "Platform admin terminated AI prompt drafting",
+        badge: "AI",
+        iconType: "alert",
+      };
+    case "GenerationJob.terminate":
+      return {
+        title: "Platform admin terminated AI design generation",
+        badge: "AI",
+        iconType: "alert",
+      };
     // Generation lifecycle: queued → working → ready | failed | cancelled.
     case "GenerationJob.create":
       return body.baseVariantId
@@ -192,7 +248,10 @@ export function localizeAuditLog(log: AuditLogItem): LocalizedAuditItem {
             iconType: "ai",
           }
         : {
-            title: `AI is building ${Number(log.changes?.variantCount) === 1 ? "a design" : "A and B"}`,
+            title:
+              Number(log.changes?.variantCount) > 1
+                ? `AI is building ${Number(log.changes?.variantCount)} designs`
+                : "AI is building a design",
             badge: "AI",
             iconType: "ai",
           };
@@ -369,9 +428,33 @@ export function localizeAuditLog(log: AuditLogItem): LocalizedAuditItem {
 
     case "FeedbackAnalysis.create":
       return {
-        title: "Feedback analysis started",
+        title: "AI feedback analysis queued",
         badge: "Feedback",
         iconType: "ai",
+      };
+    case "FeedbackAnalysis.start":
+      return {
+        title: "AI is analyzing test feedback",
+        badge: "Feedback",
+        iconType: "ai",
+      };
+    case "FeedbackAnalysis.complete":
+      return {
+        title: "AI feedback analysis ready for review",
+        badge: "Feedback",
+        iconType: "tick",
+      };
+    case "FeedbackAnalysis.fail":
+      return {
+        title: "AI feedback analysis failed",
+        badge: "Feedback",
+        iconType: "alert",
+      };
+    case "FeedbackAnalysis.terminate":
+      return {
+        title: "Platform admin terminated AI feedback analysis",
+        badge: "Feedback",
+        iconType: "alert",
       };
     case "FeedbackAnalysis.approve":
       return {

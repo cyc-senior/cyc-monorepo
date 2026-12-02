@@ -94,9 +94,17 @@ minutes (`JWT_ACCESS_TTL_SECONDS`); run the command again for a new one.
 
 The sidebar shows **Admin portal** for platform admins. The **LLM jobs** page
 shows design generation, prompt drafting, story generation, and feedback
-analysis across workspaces. It polls for current stages and shows a bounded
-excerpt when the configured model streams reasoning. Prompt drafting shows the
-latest run per story.
+analysis across workspaces. It shows each run's model, elapsed time, finish
+time, and current stage. Active runs show an excerpt when the model streams
+reasoning. Platform admins can terminate queued and running jobs. Project
+activity shows the work performed by each job type and records terminations.
+For prompt drafts created before run tracking, the recorded model and exact
+start and finish times are unavailable.
+
+Set `LLM_MODEL` to select the shared model for all AI jobs. Set
+`LLM_REASONING_EFFORT` to a value supported by the provider (for Qwen3.8,
+`low`, `medium`, or `xhigh`). Leaving it unset uses the provider's default.
+`LLM_DISABLE_THINKING=true` takes precedence.
 
 Apply the database migrations before starting the updated backend.
 `pnpm db:seed` grants the development admin account access. In deployed

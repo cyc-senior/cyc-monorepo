@@ -73,6 +73,21 @@ export function getActivityButton(log: AuditLogItem, projectId: string): Activit
       resolve: async () => refine((await getVariant(projectId, variantId)).roundId),
     };
   }
+  if (
+    log.entityType === "PromptDraftJob" &&
+    typeof log.changes?.storyId === "string"
+  ) {
+    return {
+      label: "View",
+      href: `/projects/${projectId}/stories/${log.changes.storyId}/prompt`,
+    };
+  }
+  if (log.entityType === "StoryGeneration") {
+    return { label: "View", href: `/projects/${projectId}/stories` };
+  }
+  if (log.entityType === "FeedbackAnalysis") {
+    return { label: "View", href: `/projects/${projectId}/sessions` };
+  }
   if (log.action.startsWith("FeedbackTheme") || log.action.includes("cancel") || log.action.includes("reject")) {
     return {
       label: "Step in",

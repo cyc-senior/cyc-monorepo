@@ -1,116 +1,118 @@
 "use client";
 
 import axios from "axios";
-import { Fragment, useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { useEffect, useState } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/auth-context";
 import { apiFetch } from "@/lib/api-client";
-
-const jobKinds = {
-  "design-generation": "Design generation",
-  "prompt-draft": "Prompt drafting",
-  "story-generation": "Story generation",
-  "feedback-analysis": "Feedback analysis",
-} as const;
-
-const statuses = {
-  QUEUED: { label: "Queued", variant: "neutral" },
-  RUNNING: { label: "Running", variant: "lime" },
-  SUCCEEDED: { label: "Succeeded", variant: "outline" },
-  FAILED: { label: "Failed", variant: "destructive" },
-  CANCELLED: { label: "Cancelled", variant: "neutral" },
-} as const;
-
-interface Job {
-  id: string;
-  kind: keyof typeof jobKinds;
-  status: keyof typeof statuses;
-  projectId: string;
-  model: string | null;
-  recordedAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-  queueState: string | null;
-  progress: {
-    stage?: string;
-    variant?: number;
-    variants?: number;
-    receivedChars?: number;
-    thoughtChars?: number;
-    thought?: string;
-  } | null;
-}
+import { Job, jobKinds, JobTable, statuses } from "./job-table";
 
 interface JobPage {
   jobs: Job[];
   hasNextPage: boolean;
 }
 
-const dateFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function JobDetails({ job }: { job: Job }) {
-  const { progress } = job;
+function ErrorNotice({ children }: { children: string }) {
   return (
-    <div className="space-y-4">
-      <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
-        <div>
-          <dt className="text-muted-foreground">Job ID</dt>
-          <dd className="font-mono text-xs">{job.id}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Project ID</dt>
-          <dd className="font-mono text-xs">{job.projectId}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Started</dt>
-          <dd>
-            {job.startedAt ? dateFormat.format(new Date(job.startedAt)) : "—"}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Finished</dt>
-          <dd>
-            {job.finishedAt ? dateFormat.format(new Date(job.finishedAt)) : "—"}
-          </dd>
-        </div>
-      </dl>
-      {job.queueState === "active" && (
-        <section className="space-y-2">
-          <h2 className="font-medium">Live model reasoning</h2>
-          {progress?.thought ? (
-            <pre
-              tabIndex={0}
-              aria-label="Latest model reasoning"
-              className="max-h-64 max-w-full overflow-auto rounded-md border bg-background p-3 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {progress.thought}
-            </pre>
-          ) : (
-            <p className="text-muted-foreground">
-              No reasoning is available for this step.
-            </p>
-          )}
-          {progress?.receivedChars !== undefined && (
-            <p className="text-muted-foreground">
-              {progress.receivedChars.toLocaleString()} output characters
-              received
-            </p>
-          )}
-        </section>
-      )}
-    </div>
+    <Alert variant="destructive">
+      <AlertDescription>{children}</AlertDescription>
+    </Alert>
+  );
+}
+
+function TerminateDialog({
+  job,
+  onClose,
+  onTerminated,
+  onAccessLost,
+}: {
+  job: Job;
+  onClose: () => void;
+  onTerminated: () => void;
+  onAccessLost: () => void;
+}) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function terminate() {
+    setSubmitting(true);
+    setError(undefined);
+    try {
+      await apiFetch(`/admin/llm-jobs/${job.kind}/${job.id}/terminate`, {
+        method: "POST",
+        timeout: 10_000,
+      });
+      onTerminated();
+    } catch (err) {
+      const code = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (code === 401 || code === 403) {
+        onAccessLost();
+        return;
+      }
+      setError(
+        code === 409
+          ? "This job has already finished or been cancelled."
+          : "Could not terminate the job. Check its status before trying again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !submitting) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Terminate this job?</DialogTitle>
+          <DialogDescription>
+            Stop {jobKinds[job.kind].toLowerCase()} {job.id.slice(0, 8)}. The
+            termination will appear in project activity.
+          </DialogDescription>
+        </DialogHeader>
+        {error && <ErrorNotice>{error}</ErrorNotice>}
+        <DialogFooter>
+          <Button
+            variant="outline"
+            autoFocus
+            disabled={submitting}
+            onClick={onClose}
+          >
+            Keep job
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={submitting}
+            onClick={terminate}
+          >
+            {submitting ? "Terminating…" : "Terminate job"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -128,9 +130,13 @@ function JobResults({
   const [data, setData] = useState<JobPage | null>(null);
   const [error, setError] = useState<string>();
   const [refreshedAt, setRefreshedAt] = useState<Date>();
-  const [expandedJob, setExpandedJob] = useState<string>();
+  const [target, setTarget] = useState<Job>();
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [accessLost, setAccessLost] = useState(false);
+  const [notice, setNotice] = useState<string>();
 
   useEffect(() => {
+    if (accessLost) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
 
@@ -140,8 +146,8 @@ function JobResults({
         try {
           const result = await apiFetch<JobPage>("/admin/llm-jobs", {
             params: {
-              kind: kind || undefined,
-              status: status || undefined,
+              kind: kind === "all" ? undefined : kind,
+              status: status === "all" ? undefined : status,
               page,
             },
             signal: abort.signal,
@@ -157,9 +163,7 @@ function JobResults({
             ? err.response?.status
             : undefined;
           if (code === 401 || code === 403) {
-            setData(null);
-            setRefreshedAt(undefined);
-            setError("Platform admin access is required.");
+            setAccessLost(true);
             return;
           }
           setError("Could not refresh jobs. Retrying automatically.");
@@ -173,116 +177,34 @@ function JobResults({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [kind, page, status]);
+  }, [accessLost, kind, page, status, refreshVersion]);
+
+  if (accessLost)
+    return <ErrorNotice>Platform admin access is required.</ErrorNotice>;
 
   return (
     <>
-      {error && (
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"
-        >
-          {error}
+      {error && <ErrorNotice>{error}</ErrorNotice>}
+      {notice && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {notice}
         </p>
       )}
       {!data && !error && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading jobs…
-        </p>
+        <Skeleton
+          className="h-40 w-full"
+          role="status"
+          aria-label="Loading jobs"
+        />
       )}
       {data && (
-        <div className="overflow-hidden rounded-xl border bg-card">
-          <Table className="min-w-[36rem]" aria-label="LLM jobs">
-            <TableHeader className="bg-muted/40">
-              <TableRow>
-                <TableHead scope="col" className="pl-4">
-                  Job
-                </TableHead>
-                <TableHead scope="col">Status</TableHead>
-                <TableHead scope="col">Live stage</TableHead>
-                <TableHead scope="col">Recorded</TableHead>
-                <TableHead scope="col">
-                  <span className="sr-only">Details</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.jobs.length === 0 && (
-                <TableRow>
-                  <TableCell
-                    colSpan={5}
-                    className="px-4 py-10 text-center text-muted-foreground"
-                  >
-                    {page > 1
-                      ? "No jobs remain on this page."
-                      : "No jobs match these filters."}
-                  </TableCell>
-                </TableRow>
-              )}
-              {data.jobs.map((job) => {
-                const key = `${job.kind}-${job.id}`;
-                const expanded = expandedJob === key;
-                const { label, variant } = statuses[job.status];
-                const stage = job.progress?.stage ?? job.queueState;
-                return (
-                  <Fragment key={key}>
-                    <TableRow>
-                      <TableCell className="py-3 pl-4">
-                        <span className="block font-medium">
-                          {jobKinds[job.kind]}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          {job.model ?? job.id.slice(0, 8)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={variant}>{label}</Badge>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        <span className="capitalize">
-                          {stage?.replaceAll(/[_-]/g, " ") ?? "—"}
-                        </span>
-                        {job.progress?.variant !== undefined && (
-                          <span className="block text-xs">
-                            Variant {job.progress.variant} of{" "}
-                            {job.progress.variants}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">
-                        <time dateTime={job.recordedAt}>
-                          {dateFormat.format(new Date(job.recordedAt))}
-                        </time>
-                      </TableCell>
-                      <TableCell className="pr-4 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-expanded={expanded}
-                          aria-label={`${expanded ? "Hide" : "Show"} details for ${jobKinds[job.kind]} ${job.id.slice(0, 8)}`}
-                          onClick={() =>
-                            setExpandedJob(expanded ? undefined : key)
-                          }
-                        >
-                          {expanded ? "Hide details" : "Details"}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                    {expanded && (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={5} className="p-4">
-                          <JobDetails job={job} />
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </TableBody>
-          </Table>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm text-muted-foreground">
+        <Card className="gap-0 overflow-hidden py-0">
+          <CardContent className="px-0">
+            <JobTable jobs={data.jobs} onTerminate={setTarget} />
+          </CardContent>
+          <CardFooter className="flex-wrap justify-between gap-3 border-t px-4 py-3 text-sm text-muted-foreground">
             <span>Updated {refreshedAt?.toLocaleTimeString()}</span>
-            <div className="flex items-center gap-2">
+            <nav aria-label="Job pages" className="flex items-center gap-2">
               <Button
                 variant="outline"
                 onClick={() => onPageChange(page - 1)}
@@ -298,60 +220,87 @@ function JobResults({
               >
                 Next
               </Button>
-            </div>
-          </div>
-        </div>
+            </nav>
+          </CardFooter>
+        </Card>
+      )}
+      {target && (
+        <TerminateDialog
+          job={target}
+          onClose={() => setTarget(undefined)}
+          onAccessLost={() => setAccessLost(true)}
+          onTerminated={() => {
+            setTarget(undefined);
+            setNotice("Job terminated.");
+            setData(
+              (current) =>
+                current && {
+                  ...current,
+                  jobs: current.jobs.filter(
+                    (job) => job.id !== target.id || job.kind !== target.kind,
+                  ),
+                },
+            );
+            setRefreshVersion((version) => version + 1);
+          }}
+        />
       )}
     </>
   );
 }
 
 function JobObserver() {
-  const [kind, setKind] = useState("");
-  const [status, setStatus] = useState("");
+  const [kind, setKind] = useState("all");
+  const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
-  const selectClass =
-    "h-9 rounded-md border bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <>
       <div className="flex flex-wrap gap-3">
-        <label className="grid gap-1 text-sm font-medium">
-          Job type
-          <select
-            className={selectClass}
+        <div className="grid gap-1">
+          <Label htmlFor="job-kind">Job type</Label>
+          <Select
             value={kind}
-            onChange={(event) => {
-              setKind(event.target.value);
+            onValueChange={(value) => {
+              setKind(value);
               setPage(1);
             }}
           >
-            <option value="">All job types</option>
-            {Object.entries(jobKinds).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm font-medium">
-          Status
-          <select
-            className={selectClass}
+            <SelectTrigger id="job-kind">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All job types</SelectItem>
+              {Object.entries(jobKinds).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-1">
+          <Label htmlFor="job-status">Status</Label>
+          <Select
             value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
+            onValueChange={(value) => {
+              setStatus(value);
               setPage(1);
             }}
           >
-            <option value="">All statuses</option>
-            {Object.entries(statuses).map(([value, { label }]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger id="job-status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All statuses</SelectItem>
+              {Object.entries(statuses).map(([value, { label }]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       <JobResults
         key={`${kind}:${status}:${page}`}
@@ -368,7 +317,7 @@ export default function LlmJobsPage() {
   const { user, isLoading } = useAuth();
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-8">
+    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-8">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">LLM jobs</h1>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -376,15 +325,15 @@ export default function LlmJobsPage() {
         </p>
       </header>
       {isLoading ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Checking access…
-        </p>
+        <Skeleton
+          className="h-40 w-full"
+          role="status"
+          aria-label="Checking access"
+        />
       ) : user?.isPlatformAdmin ? (
         <JobObserver key={user.id} />
       ) : user ? (
-        <p role="alert" className="text-sm">
-          Platform admin access is required.
-        </p>
+        <ErrorNotice>Platform admin access is required.</ErrorNotice>
       ) : null}
     </div>
   );
