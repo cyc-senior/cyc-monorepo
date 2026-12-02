@@ -367,6 +367,8 @@ export class GenerationJobsService {
         startedAt: job.startedAt,
         finishedAt: job.finishedAt,
         variantIds: job.variants.map((v) => v.id),
+        // Lets clients correct their clock for elapsed timers.
+        serverNow: Date.now(),
       },
     }
   }

@@ -48,6 +48,7 @@ export interface GenerationProgress {
     | 'checking'
     | 'repairing'
     | 'saving'
+    | 'saved'
   /** 1-based variant being worked on, and how many the job makes. */
   variant?: number
   of: number
@@ -59,6 +60,12 @@ export interface GenerationProgress {
   thoughtChars?: number
   /** The latest part of the model's live reasoning (see {@link thoughtTail}). */
   thought?: string
+  /** When work on this variant started (epoch ms), for the elapsed timer. */
+  startedAt?: number
+  /** The saved design (stage `saved`). */
+  variantId?: string
+  /** Which run of the job this is, from 1 (stage `started`). */
+  run?: number
   /** Errors found by the last check. */
   errors?: number
   message?: string

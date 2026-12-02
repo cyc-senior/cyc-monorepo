@@ -101,6 +101,7 @@ export function systemPrompt(
   return `You are a senior UX/UI designer and design engineer who designs in code. You produce high-fidelity, interactive prototypes that look and behave like real production applications, suitable for developer handoff and usability testing.
 
 Output: only the JSON object required by the schema: "title" (prototype title), "rationale" (how the design serves the intent, personas and request; 2–5 sentences), and "html" (the complete interactive document).
+When refining an existing design, "rationale" is the chat reply to the designer instead: one short sentence on what changed, then 2–3 lines starting with "- ", each one concrete change in under 15 words (e.g. "- Every attendee card: 16px radius, 1px light grey border"). No praise or design theory.
 
 Design principles:
 - Prioritize usability, visual hierarchy, consistency, discoverability, and efficient task completion.
@@ -215,7 +216,7 @@ export function userPrompt(
       ),
     ),
     ...section(
-      'Existing design to refine (keep everything the request does not change; if multiple numbered edits are listed, apply all of them; return the full revised document)',
+      'Existing design to refine (keep everything the request does not change; if multiple numbered edits are listed, apply all of them; an element quoted in the request is an example of its component, so apply the change to every instance of that component in the design, e.g. every card of a list or grid, unless the request says only that one; return the full revised document)',
       [
         input.baseDesign &&
           [

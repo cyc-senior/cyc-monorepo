@@ -128,6 +128,15 @@ export class EnvironmentVariables {
   LLM_REASONING_EFFORT?:
     'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
 
+  /**
+   * Reasoning effort for refinements only (a change to an existing design),
+   * overriding LLM_REASONING_EFFORT for them. Unset: refinements use that one.
+   */
+  @IsOptional()
+  @IsIn(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
+  LLM_REFINE_REASONING_EFFORT?:
+    'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+
   /** Per LLM request. */
   @IsInt()
   @Min(1000)
@@ -145,6 +154,15 @@ export class EnvironmentVariables {
   @EnvBoolean()
   @IsBoolean()
   LLM_DISABLE_THINKING: boolean = false
+
+  /**
+   * Turn off the reasoning phase for refinements only (a change to an
+   * existing design): faster, and keeps long reasoning from using up the
+   * token budget. New designs and prompt drafts follow LLM_DISABLE_THINKING.
+   */
+  @EnvBoolean()
+  @IsBoolean()
+  LLM_REFINE_DISABLE_THINKING: boolean = false
 
   /** How many times the model may repair a design that fails the UI kit or WCAG checks. */
   @IsInt()
