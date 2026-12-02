@@ -317,7 +317,7 @@ export default function LlmJobsPage() {
   const { user, isLoading } = useAuth();
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-8">
+    <div className="w-full space-y-6 px-4 py-8 sm:px-8">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">LLM jobs</h1>
         <p className="mt-1 text-sm text-muted-foreground">
