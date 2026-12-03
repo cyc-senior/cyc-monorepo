@@ -889,7 +889,8 @@ function RefineContent() {
 
   const allVersions = React.useMemo(
     () =>
-      labels.flatMap((l) => [...lines[l]].reverse()),
+      // A design still being built has a label but no saved versions yet.
+      labels.flatMap((l) => [...(lines[l] ?? [])].reverse()),
     [labels, lines]
   );
   const summaries = React.useMemo(
@@ -1174,7 +1175,7 @@ function RefineContent() {
     setError(null);
     try {
       for (const l of labels) {
-        const head = lines[l].at(-1);
+        const head = lines[l]?.at(-1);
         if (head && head.variant.status !== "APPROVED") {
           await approveVariant(projectId, head.variant.id);
         }
