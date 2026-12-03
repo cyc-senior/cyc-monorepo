@@ -400,33 +400,39 @@ function buildJobMessages(
           ? [{ id: "regenerate", label: `Generate ${missing.join(" and ")} again` }]
           : undefined,
     });
-  } else if (job.status === "FAILED") {
+  } else if (job.status === "FAILED" || job.status === "CANCELLED") {
+    const cancelled = job.status === "CANCELLED";
+    // Designs this job did not save. Some saved: rebuilding the whole job
+    // would duplicate them, so only the missing ones are offered.
+    const unmade = slots.filter((s) => !s.variant).map((s) => `Variant ${s.label}`);
+    const regenerate =
+      isLast && missing.length > 0
+        ? [{ id: "regenerate", label: `Generate ${missing.join(" and ")} again` }]
+        : [];
+    const review = { id: `prompt:${job.id}`, label: "Review prompt", variant: "ghost" as const };
+    let text: string;
+    let actions: ChatMessage["actions"];
+    if (made.length > 0) {
+      const kept = `${made.join(" and ")} ${made.length > 1 ? "are" : "is"} ready.`;
+      text = cancelled
+        ? `Cancelled. ${kept}${unmade.length ? ` ${unmade.join(" and ")} ${unmade.length > 1 ? "were" : "was"} not made.` : ""}`
+        : `${kept}${unmade.length ? ` ${unmade.join(" and ")} couldn't be made${reason ? ` (${reason})` : ""}.` : ""}`;
+      actions = regenerate.length ? [...regenerate, review] : undefined;
+    } else {
+      text = cancelled
+        ? "Cancelled."
+        : `No design passed the checks this time${reason ? ` (${reason})` : ""}.`;
+      actions = isLast
+        ? [{ id: `retry:${job.id}`, label: cancelled ? "Generate again" : "Try again" }, review]
+        : undefined;
+    }
     messages.push({
       id: `${job.id}-done`,
       role: "ai",
-      error: true,
-      text: `No design passed the checks this time${reason ? ` (${reason})` : ""}.`,
+      error: !cancelled && made.length === 0,
+      text,
       timer: total ? { ...total, label: "Stopped after" } : undefined,
-      actions: isLast
-        ? [
-            { id: `retry:${job.id}`, label: "Try again" },
-            { id: `prompt:${job.id}`, label: "Review prompt", variant: "ghost" },
-          ]
-        : undefined,
-    });
-  } else if (job.status === "CANCELLED") {
-    messages.push({
-      id: `${job.id}-done`,
-      role: "ai",
-      text: made.length ? `Cancelled. ${made.join(" and ")} ${made.length > 1 ? "were" : "was"} kept.` : "Cancelled.",
-      timer: total ? { ...total, label: "Stopped after" } : undefined,
-      actions:
-        isLast && made.length === 0
-          ? [
-              { id: `retry:${job.id}`, label: "Generate again" },
-              { id: `prompt:${job.id}`, label: "Review prompt", variant: "ghost" },
-            ]
-          : undefined,
+      actions,
     });
   }
   return messages;

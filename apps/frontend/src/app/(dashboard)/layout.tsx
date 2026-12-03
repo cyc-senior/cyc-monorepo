@@ -42,22 +42,32 @@ function ProjectWorkspaceSync() {
   const pathname = usePathname();
   const { workspaces, currentWorkspace, setCurrentWorkspace } = useWorkspace();
   const projectId = pathname.match(/^\/projects\/([0-9a-f-]{36})/)?.[1] ?? null;
-  const currentId = currentWorkspace?.id;
-
+  // Read through refs: a workspace switched by hand while on a project page
+  // must not re-run the sync, or it would switch straight back before the
+  // switch has navigated away.
+  const currentIdRef = useRef(currentWorkspace?.id);
+  const workspacesRef = useRef(workspaces);
   useEffect(() => {
-    if (!projectId || workspaces.length === 0) return;
+    currentIdRef.current = currentWorkspace?.id;
+    workspacesRef.current = workspaces;
+  });
+  const workspacesLoaded = workspaces.length > 0;
+
+  // Only when the project changes (or the workspaces first load).
+  useEffect(() => {
+    if (!projectId || !workspacesLoaded) return;
     let active = true;
     getProject(projectId)
       .then((project) => {
-        if (!active || project.workspaceId === currentId) return;
-        const owner = workspaces.find((ws) => ws.id === project.workspaceId);
+        if (!active || project.workspaceId === currentIdRef.current) return;
+        const owner = workspacesRef.current.find((ws) => ws.id === project.workspaceId);
         if (owner) setCurrentWorkspace(owner);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [projectId, workspaces, currentId, setCurrentWorkspace]);
+  }, [projectId, workspacesLoaded, setCurrentWorkspace]);
 
   return null;
 }
