@@ -50,6 +50,14 @@ export interface JobStreamState {
   thoughtsByVariant: Record<number, string>;
   /** Stacked traces by variant index (1-based). */
   tracesByVariant: Record<number, VariantTraceItem[]>;
+  /** When work on each variant started (server epoch ms), by index. */
+  startedAtByVariant: Record<number, number>;
+  /** Designs this job saved so far (stage `saved`), oldest first. */
+  savedVariantIds: string[];
+  /** Server clock minus this browser's clock (ms), from the last snapshot. */
+  clockOffset: number;
+  /** The latest attempt at the job seen starting (stage `started`). */
+  run: number | null;
   /** The stream itself could not be read (not a failed job). */
   streamError: string | null;
 }
@@ -60,6 +68,10 @@ const EMPTY: JobStreamState = {
   personaThought: null,
   thoughtsByVariant: {},
   tracesByVariant: {},
+  startedAtByVariant: {},
+  savedVariantIds: [],
+  clockOffset: 0,
+  run: null,
   streamError: null,
 };
 
@@ -247,6 +259,16 @@ function updateTraces(
         );
       }
     }
+    // With reasoning turned off (e.g. refinements) the model wrote no
+    // thoughts: drop the empty step instead of "Thought for 1 second".
+    const thought = currentItems.findIndex((i) => i.id === thinkId);
+    if (
+      thought >= 0 &&
+      !currentItems[thought].thought &&
+      !progress.thoughtChars
+    ) {
+      currentItems.splice(thought, 1);
+    }
 
     // Do not go backwards if checking for this attempt has already started
     if (currentItems.some((i) => i.id === `checking-${attempt}`)) {
@@ -333,11 +355,9 @@ function updateTraces(
     } else {
       currentItems.push(checkItem);
     }
-  } else if (progress.stage === "saving") {
-    for (const v of Object.keys(next)) {
-      const idx = Number(v);
-      next[idx] = finalizeVariantItems(next[idx], idx, true);
-    }
+  } else if (progress.stage === "saving" || progress.stage === "saved") {
+    // Each design is saved as soon as it passes: it is done, the next is not.
+    next[currentVariant] = finalizeVariantItems(currentItems, currentVariant, true);
     return next;
   }
 
@@ -373,6 +393,7 @@ function saveCachedState(jobId: string | null, state: JobStreamState) {
       JSON.stringify({
         tracesByVariant: state.tracesByVariant,
         thoughtsByVariant: state.thoughtsByVariant,
+        startedAtByVariant: state.startedAtByVariant,
         personaThought: state.personaThought,
       })
     );
@@ -422,7 +443,17 @@ export function useJobStream(
                 ? event.data.thought
                 : cached.personaThought;
 
-            const nextTraces = updateTraces(cached.tracesByVariant, event.data);
+            const { variant, startedAt, variantId } = event.data;
+            // A new start time means the server began this design again
+            // (the job was retried, e.g. after a backend restart): its old
+            // steps would hide the new run's, which counts attempts from 1.
+            const known = variant ? cached.startedAtByVariant[variant] : undefined;
+            const nextTraces = updateTraces(
+              variant && startedAt && known && known !== startedAt
+                ? { ...cached.tracesByVariant, [variant]: [] }
+                : cached.tracesByVariant,
+              event.data
+            );
 
             const nextState = {
               ...cached,
@@ -430,11 +461,25 @@ export function useJobStream(
               personaThought,
               thoughtsByVariant: nextThoughts,
               tracesByVariant: nextTraces,
+              startedAtByVariant:
+                variant && startedAt && cached.startedAtByVariant[variant] !== startedAt
+                  ? { ...cached.startedAtByVariant, [variant]: startedAt }
+                  : cached.startedAtByVariant,
+              savedVariantIds:
+                variantId && !cached.savedVariantIds.includes(variantId)
+                  ? [...cached.savedVariantIds, variantId]
+                  : cached.savedVariantIds,
+              run: event.data.run ?? cached.run,
               streamError: null,
             };
             saveCachedState(jobId, nextState);
             return nextState;
           }
+
+          const clockOffset =
+            event.data.serverNow !== undefined
+              ? event.data.serverNow - Date.now()
+              : cached.clockOffset;
 
           if (event.data.status === "SUCCEEDED") {
             const finishedTraces: Record<number, VariantTraceItem[]> = {
@@ -452,13 +497,14 @@ export function useJobStream(
               ...cached,
               snapshot: event.data,
               tracesByVariant: finishedTraces,
+              clockOffset,
               streamError: null,
             };
             saveCachedState(jobId, nextState);
             return nextState;
           }
 
-          return { ...cached, snapshot: event.data, streamError: null };
+          return { ...cached, snapshot: event.data, clockOffset, streamError: null };
         }),
       abort.signal
     ).catch((error: unknown) =>

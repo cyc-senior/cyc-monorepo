@@ -86,12 +86,22 @@ export interface GenerationHooks {
 export class DesignGenerator {
   private readonly logger = new Logger(DesignGenerator.name)
   private readonly repairs: number
+  /** Reasoning effort for a change to an existing design (unset: the default). */
+  private readonly refineEffort: EnvironmentVariables['LLM_REFINE_REASONING_EFFORT']
+  /** A change to an existing design skips reasoning. */
+  private readonly refineNoThinking: boolean
 
   constructor(
     private readonly llm: LlmClient,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.repairs = config.get('DESIGN_REPAIR_ATTEMPTS', { infer: true })
+    this.refineEffort = config.get('LLM_REFINE_REASONING_EFFORT', {
+      infer: true,
+    })
+    this.refineNoThinking = config.get('LLM_REFINE_DISABLE_THINKING', {
+      infer: true,
+    })
   }
 
   async generate(
@@ -131,6 +141,12 @@ export class DesignGenerator {
         schema: DESIGN_JSON_SCHEMA,
         temperature: attempt === 1 ? 0.8 : 0.4,
         signal: hooks.signal,
+        // A refinement edits a finished design: it needs less reasoning.
+        reasoningEffort: request.input.baseDesign
+          ? this.refineEffort
+          : undefined,
+        disableThinking:
+          request.input.baseDesign && this.refineNoThinking ? true : undefined,
         onThoughtDelta: (_chunk, totalThought) => {
           currentThought = totalThought
           totalThoughtChars = totalThought.length

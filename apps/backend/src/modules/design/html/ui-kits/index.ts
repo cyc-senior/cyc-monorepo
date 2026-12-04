@@ -64,11 +64,50 @@ export function stripUiKit(html: string): string {
 }
 
 /**
- * Adds the design system's stylesheet to a generated document, last in
- * <head> so the model's own CSS cannot restyle the components, with the
- * brand colors as the kit's tokens (`--primary` = brand primary, …) plus
+ * Where the kit goes: before the design's first stylesheet in <head>, so the
+ * kit is the base layer and a designer's requested restyle (CSS on a kit
+ * class) wins. Generic CSS (`button {}`) still loses to the kit's class
+ * selectors. Without a stylesheet in <head>, just before </head>; -1 when
+ * the document has no </head>.
+ */
+function kitInsertAt(doc: string): number {
+  const headEnd = doc.search(/<\/head>/i)
+  if (headEnd === -1) {
+    return -1
+  }
+  const firstSheet = doc
+    .slice(0, headEnd)
+    .search(/<style\b|<link\b[^>]*\brel\s*=\s*["']?stylesheet/i)
+
+  return firstSheet === -1 ? headEnd : firstSheet
+}
+
+/**
+ * Moves a saved design's kit block (font link and stylesheet, unchanged)
+ * before the design's own CSS, for designs saved when the kit came last.
+ * Returns the document unchanged when it has no kit or it is already there.
+ */
+export function moveUiKitFirst(html: string): string {
+  const blocks = html.match(KIT_BLOCKS)
+  if (!blocks) {
+    return html
+  }
+  const doc = stripUiKit(html)
+  const at = kitInsertAt(doc)
+  if (at === -1) {
+    return html
+  }
+
+  return `${doc.slice(0, at)}${blocks.join('')}${doc.slice(at)}`
+}
+
+/**
+ * Adds the design system's stylesheet to a generated document, before the
+ * design's own CSS (see {@link kitInsertAt}), with the brand colors as the
+ * kit's tokens (`--primary` = brand primary, …) plus
  * `--brand-primary|secondary|accent` and readable `-foreground` colors for
- * layout use. Idempotent: an existing kit block is replaced.
+ * layout use. Restyled kit components are reported by `kitOverrides`.
+ * Idempotent: an existing kit block is replaced.
  */
 export function applyUiKit(
   html: string,
@@ -96,8 +135,9 @@ export function applyUiKit(
     `<style data-ui-kit="${kit.id}">\n${kit.css}\n:root { ${tokens} }\n</style>\n`
 
   const doc = stripUiKit(html)
-  if (/<\/head>/i.test(doc)) {
-    return doc.replace(/<\/head>/i, `${block}</head>`)
+  const at = kitInsertAt(doc)
+  if (at !== -1) {
+    return `${doc.slice(0, at)}${block}${doc.slice(at)}`
   }
   if (/<html\b[^>]*>/i.test(doc)) {
     return doc.replace(

@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { isAxiosError } from "axios";
 import {
+  cancelDraftPrompt,
   getUserStoryById,
   getDesignIntent,
   listPersonas,
@@ -40,6 +42,9 @@ interface DraftPromptEvent {
   prompt?: DraftedPrompt;
 }
 
+/** No word from the drafting job for this long: it may be stuck. */
+const STALL_MS = 2 * 60_000;
+
 /**
  * Loads a story with the project's design intent and personas, then streams
  * the AI-drafted structured prompt for it. `onPrompt` receives the prompt
@@ -70,19 +75,39 @@ export function useDraftPrompt(
     onPromptRef.current = onPrompt;
   });
   const retryRef = React.useRef<() => void>(() => {});
+  /** The designer stopped this draft (not a failure). */
+  const [stopped, setStopped] = React.useState(false);
+  /** No progress for STALL_MS while drafting. */
+  const [stalled, setStalled] = React.useState(false);
+  /** Aborts the current stream (set by the effect). */
+  const abortRef = React.useRef<AbortController | null>(null);
+  const stallTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  /** Restarts the stall countdown; `false` stops it. */
+  const watchStall = React.useCallback((active: boolean) => {
+    clearTimeout(stallTimer.current);
+    setStalled(false);
+    if (active) {
+      stallTimer.current = setTimeout(() => setStalled(true), STALL_MS);
+    }
+  }, []);
 
   React.useEffect(() => {
     let isCancelled = false;
     let abortController = new AbortController();
+    abortRef.current = abortController;
 
     async function loadData(refresh = false) {
       if (!storyId || !projectId) return;
 
       abortController.abort();
       abortController = new AbortController();
+      abortRef.current = abortController;
 
       setIsLoading(true);
       setError(null);
+      setStopped(false);
+      watchStall(false);
       setBackendStatus("Drafting your prompt with AI...");
       setThoughtText("");
       setThoughtTokens(0);
@@ -144,6 +169,7 @@ export function useDraftPrompt(
         }
 
         if (!refresh && storyData.draftStatus === "CANCELLED") {
+          setStopped(true);
           setError(storyData.draftError ?? "Prompt drafting was cancelled.");
           setIsLoading(false);
           setBackendStatus(null);
@@ -201,6 +227,7 @@ export function useDraftPrompt(
             drafted: false,
             error: null,
           };
+          watchStall(true);
           await readSseStream(res.body, (event) => {
             if (event.type === "heartbeat") return;
             if (event.type === "error") {
@@ -209,6 +236,7 @@ export function useDraftPrompt(
             }
             const parsed = event.data as DraftPromptEvent;
             if (!parsed || typeof parsed !== "object") return;
+            watchStall(!parsed.prompt);
             if (parsed.status) setBackendStatus(parsed.status);
             if (parsed.thought) setThoughtText(parsed.thought);
             const tTokens = estimateTokens(
@@ -265,7 +293,9 @@ export function useDraftPrompt(
             setError(msg);
           }
         } finally {
+          clearTimeout(stallTimer.current);
           if (!isCancelled && !abortController.signal.aborted) {
+            setStalled(false);
             setIsLoading(false);
             setBackendStatus(null);
           }
@@ -291,10 +321,36 @@ export function useDraftPrompt(
     return () => {
       isCancelled = true;
       abortController.abort();
+      clearTimeout(stallTimer.current);
     };
-  }, [projectId, storyId]);
+  }, [projectId, storyId, watchStall]);
 
   const retry = React.useCallback(() => retryRef.current(), []);
+
+  /**
+   * Stops the draft on the server. Returns an error message to show, or null.
+   * A draft that finished meanwhile is not an error: its stream delivers it.
+   */
+  const stop = React.useCallback(async (): Promise<string | null> => {
+    if (!storyId) return null;
+    try {
+      const result = await cancelDraftPrompt(projectId, storyId);
+      abortRef.current?.abort();
+      clearTimeout(stallTimer.current);
+      try {
+        sessionStorage.removeItem(`draft_trace:${storyId}`);
+      } catch {}
+      setStalled(false);
+      setStopped(true);
+      setError(result.error);
+      setIsLoading(false);
+      setBackendStatus(null);
+      return null;
+    } catch (err) {
+      if (isAxiosError(err) && err.response?.status === 409) return null;
+      return "Couldn't stop drafting. Try again.";
+    }
+  }, [projectId, storyId]);
 
   return {
     story,
@@ -310,5 +366,8 @@ export function useDraftPrompt(
     outputTokens,
     thoughtDurationSeconds,
     retry,
+    stop,
+    stopped,
+    stalled,
   };
 }

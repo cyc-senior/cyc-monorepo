@@ -4,7 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service'
 import { PromptDraftEvents } from '../generation/prompt-draft-events.service'
 import { PromptDraftQueue } from '../generation/prompt-draft-queue.service'
 import { PromptDrafter } from '../generation/prompt-drafter'
-import { RoundsService } from './rounds.service'
+import { DRAFT_LOST, DRAFT_STOPPED, RoundsService } from './rounds.service'
 
 describe('RoundsService', () => {
   const txMock = {
@@ -18,12 +18,28 @@ describe('RoundsService', () => {
     designDecision: {
       create: jest.fn().mockResolvedValue({}),
     },
+    userStory: {
+      findFirst: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    promptDraftJob: {
+      updateMany: jest.fn(),
+    },
+    auditLog: {
+      create: jest.fn(),
+    },
   }
   const prisma = {
     designRound: {
       findFirstOrThrow: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
+    },
+    userStory: {
+      findFirst: jest.fn(),
+    },
+    promptDraftJob: {
+      findUnique: jest.fn(),
     },
     $transaction: jest.fn((cb) => cb(txMock)),
   }
@@ -34,6 +50,8 @@ describe('RoundsService', () => {
   const draftQueue = {
     enqueue: jest.fn(),
     latestProgress: jest.fn(),
+    state: jest.fn(),
+    withdraw: jest.fn(),
   }
   const draftEvents = {
     forStory: jest.fn(),
@@ -134,6 +152,99 @@ describe('RoundsService', () => {
       await expect(
         service.approve('p-1', 'r-2', 'user-1'),
       ).rejects.toBeInstanceOf(ConflictException)
+    })
+  })
+
+  describe('cancelDraftPrompt', () => {
+    it('cancels the running draft and takes it off the queue', async () => {
+      txMock.userStory.findFirst.mockResolvedValue({ draftJobId: 'run-1' })
+      txMock.promptDraftJob.updateMany.mockResolvedValue({ count: 1 })
+      draftQueue.withdraw.mockResolvedValue(undefined)
+
+      await expect(
+        service.cancelDraftPrompt('p-1', 's-1', 'user-1'),
+      ).resolves.toEqual({ status: 'CANCELLED', error: DRAFT_STOPPED })
+
+      expect(txMock.promptDraftJob.updateMany).toHaveBeenCalledWith({
+        where: { id: 'run-1', status: { in: ['QUEUED', 'RUNNING'] } },
+        data: { status: 'CANCELLED', finishedAt: expect.any(Date) },
+      })
+      expect(txMock.userStory.updateMany).toHaveBeenCalledWith({
+        where: { id: 's-1', draftJobId: 'run-1' },
+        data: { draftStatus: 'CANCELLED', draftError: DRAFT_STOPPED },
+      })
+      expect(txMock.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          actorId: 'user-1',
+          action: 'PromptDraftJob.cancel',
+          entityId: 'run-1',
+        }),
+      })
+      expect(draftQueue.withdraw).toHaveBeenCalledWith('run-1')
+    })
+
+    it('refuses when the draft already finished', async () => {
+      txMock.userStory.findFirst.mockResolvedValue({ draftJobId: 'run-1' })
+      txMock.promptDraftJob.updateMany.mockResolvedValue({ count: 0 })
+
+      await expect(
+        service.cancelDraftPrompt('p-1', 's-1', 'user-1'),
+      ).rejects.toBeInstanceOf(ConflictException)
+      expect(txMock.userStory.updateMany).not.toHaveBeenCalled()
+      expect(draftQueue.withdraw).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('draft snapshot', () => {
+    const snapshot = () =>
+      (
+        service as unknown as {
+          draftSnapshot(p: string, s: string, j: string): Promise<unknown>
+        }
+      ).draftSnapshot('p-1', 's-1', 'run-1')
+
+    beforeEach(() => {
+      prisma.userStory.findFirst.mockResolvedValue({ draftStatus: 'RUNNING' })
+      txMock.promptDraftJob.updateMany.mockResolvedValue({ count: 1 })
+    })
+
+    it('fails a draft the queue lost', async () => {
+      draftQueue.state.mockResolvedValue('missing')
+      prisma.promptDraftJob.findUnique.mockResolvedValue({
+        createdAt: new Date(Date.now() - 60_000),
+      })
+
+      await expect(snapshot()).resolves.toEqual({
+        type: 'error',
+        data: DRAFT_LOST,
+      })
+      expect(txMock.userStory.updateMany).toHaveBeenCalledWith({
+        where: { id: 's-1', draftJobId: 'run-1' },
+        data: { draftStatus: 'FAILED', draftError: DRAFT_LOST },
+      })
+    })
+
+    it('fails a draft the queue settled without the database knowing', async () => {
+      draftQueue.state.mockResolvedValue('failed')
+
+      await expect(snapshot()).resolves.toMatchObject({ type: 'error' })
+    })
+
+    it('waits for a draft that is about to be queued', async () => {
+      draftQueue.state.mockResolvedValue('missing')
+      prisma.promptDraftJob.findUnique.mockResolvedValue({
+        createdAt: new Date(),
+      })
+
+      await expect(snapshot()).resolves.toMatchObject({ type: 'progress' })
+      expect(txMock.promptDraftJob.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('leaves a draft the queue is running', async () => {
+      draftQueue.state.mockResolvedValue('active')
+
+      await expect(snapshot()).resolves.toMatchObject({ type: 'progress' })
+      expect(txMock.promptDraftJob.updateMany).not.toHaveBeenCalled()
     })
   })
 })

@@ -406,6 +406,17 @@ export async function startGenerationJob(
   );
 }
 
+/** Stops a story's queued or running AI prompt draft (409 once it finished). */
+export async function cancelDraftPrompt(
+  projectId: string,
+  storyId: string
+): Promise<{ status: "CANCELLED"; error: string }> {
+  return apiFetch(
+    `/projects/${projectId}/rounds/draft-prompt/cancel?storyId=${encodeURIComponent(storyId)}`,
+    { method: "POST" }
+  );
+}
+
 /** Test Sessions, Reports, Audit Logs API calls */
 export interface TestSessionItem {
   id: string;

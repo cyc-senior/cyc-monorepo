@@ -27,29 +27,25 @@ export interface ActivityButton {
 
 function designLinks(projectId: string) {
   const refine = (roundId: string) => `/projects/${projectId}/rounds/${roundId}/refine`;
-  const progress = (roundId: string, jobId: string) =>
-    `/projects/${projectId}/rounds/${roundId}/generate?job=${jobId}`;
-  return { refine, progress };
+  return { refine };
 }
 
 export function getActivityButton(log: AuditLogItem, projectId: string): ActivityButton | null {
-  const { refine, progress } = designLinks(projectId);
+  const { refine } = designLinks(projectId);
   const roundId = typeof log.changes?.roundId === "string" ? log.changes.roundId : null;
 
-  // Generated designs: open them, or the generation's progress page.
+  // Generated designs and their builds: the round's chat shows both.
   if (log.entityType === "GenerationJob" && log.entityId) {
     const refinement =
       log.changes?.refinement === true || Boolean(log.changes?.body?.baseVariantId);
     if (log.action === "GenerationJob.complete" && roundId) {
       return { label: "Refine", href: refine(roundId) };
     }
-    // Refinements show their progress in the Refine page's chat; only the
-    // first A/B generation has its own Generating page.
-    if (refinement && roundId) {
+    if (
+      roundId &&
+      (refinement || log.action === "GenerationJob.fail" || log.action === "GenerationJob.start")
+    ) {
       return { label: "View", href: refine(roundId) };
-    }
-    if ((log.action === "GenerationJob.fail" || log.action === "GenerationJob.start") && roundId) {
-      return { label: "View", href: progress(roundId, log.entityId) };
     }
     const jobId = log.entityId;
     return {
@@ -60,9 +56,7 @@ export function getActivityButton(log: AuditLogItem, projectId: string): Activit
           const storyId = job.inputSnapshot?.stories?.[0]?.id;
           return storyId ? `/projects/${projectId}/stories/${storyId}/prompt` : `/projects/${projectId}`;
         }
-        return job.status === "SUCCEEDED" || job.baseVariantId
-          ? refine(job.roundId)
-          : progress(job.roundId, job.id);
+        return refine(job.roundId);
       },
     };
   }

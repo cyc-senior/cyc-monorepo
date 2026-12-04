@@ -25,7 +25,8 @@
     "db:seed": "ts-node scripts/seed-admin.ts",
     "dev:token": "ts-node scripts/dev-token.ts",
     "dev:url": "ts-node scripts/dev-token.ts --url",
-    "env:init": "ts-node scripts/init-env.ts"
+    "env:init": "ts-node scripts/init-env.ts",
+    "ui-kit:reorder": "ts-node scripts/reorder-ui-kit.ts"
   },
   "dependencies": {
     "@keyv/redis": "^6.1.0",

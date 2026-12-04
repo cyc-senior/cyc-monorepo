@@ -112,6 +112,44 @@ describe('LlmClient', () => {
     expect(body.chat_template_kwargs).toBeUndefined()
   })
 
+  it("uses a request's own reasoning effort over the configured one", async () => {
+    const client = new LlmClient(
+      config({
+        LLM_DISABLE_THINKING: false,
+        LLM_REASONING_EFFORT: 'xhigh',
+      }),
+    )
+    const create = withStream(client, [delta('{}', 'stop')])
+
+    await client.structured({ ...request, reasoningEffort: 'medium' })
+
+    const [body] = create.mock.calls[0] as unknown as [Record<string, unknown>]
+    expect(body.reasoning_effort).toBe('medium')
+  })
+
+  it('sends no reasoning effort when thinking is turned off', async () => {
+    const client = new LlmClient(config({ LLM_DISABLE_THINKING: true }))
+    const create = withStream(client, [delta('{}', 'stop')])
+
+    await client.structured({ ...request, reasoningEffort: 'medium' })
+
+    const [body] = create.mock.calls[0] as unknown as [Record<string, unknown>]
+    expect(body.reasoning_effort).toBeUndefined()
+  })
+
+  it('turns thinking off for one request when asked', async () => {
+    const client = new LlmClient(
+      config({ LLM_DISABLE_THINKING: false, LLM_REASONING_EFFORT: 'high' }),
+    )
+    const create = withStream(client, [delta('{}', 'stop')])
+
+    await client.structured({ ...request, disableThinking: true })
+
+    const [body] = create.mock.calls[0] as unknown as [Record<string, unknown>]
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false })
+    expect(body.reasoning_effort).toBeUndefined()
+  })
+
   it('refuses to run without an endpoint and key', async () => {
     const client = new LlmClient(config({ LLM_API_KEY: undefined }))
 

@@ -15,21 +15,72 @@ import { DesignGenerator, VariantResult } from './design-generator.service'
 
 /** Measured wall-clock time of one design, for the generation trace. */
 interface VariantTiming {
+  /** When work on the design started (epoch ms). */
+  startedAt: number
   /** Time spent in the model's reasoning phase, over every run. */
   thinkingMs: number
   /** From the start of the design until it was checked and done. */
   durationMs: number
 }
 
-type TimedVariantResult = VariantResult & { timing: VariantTiming }
+/**
+ * What the job's `outputMetadata.variants` keeps per design: its trace, and
+ * the saved variant's id once it passed. A retried attempt reuses the designs
+ * that already have a `variantId` instead of making them again.
+ */
+export interface StoredVariant {
+  variant: number
+  passed: boolean
+  attempts: number
+  thought?: string
+  startedAt: number
+  thinkingMs: number
+  durationMs: number
+  promptTokens: number
+  completionTokens: number
+  variantId?: string
+  title?: string
+  rationale?: string
+  warnings?: number
+  removed?: string[]
+  issues?: Array<{ criterion?: string; message: string }>
+}
 
-/** Trace fields stored per design in the job's output metadata. */
-function traceFields(r: TimedVariantResult) {
+export function summarize(
+  variant: number,
+  result: VariantResult,
+  timing: VariantTiming,
+  variantId?: string,
+): StoredVariant {
   return {
-    thinkingMs: r.timing.thinkingMs,
-    durationMs: r.timing.durationMs,
-    completionTokens: r.usage.completionTokens,
+    variant,
+    passed: result.passed,
+    attempts: result.attempts,
+    thought: thoughtTail(result.thought, STORED_THOUGHT_CHARS),
+    ...timing,
+    promptTokens: result.usage.promptTokens,
+    completionTokens: result.usage.completionTokens,
+    ...(result.passed
+      ? {
+          variantId,
+          title: result.title,
+          rationale: result.rationale,
+          warnings: result.report.warnings,
+          removed: result.report.removed,
+        }
+      : { issues: 'issues' in result ? result.issues.slice(0, 20) : [] }),
   }
+}
+
+/** Designs an earlier attempt of the job saved (still in the database). */
+export function savedVariants(
+  metadata: unknown,
+  savedIds: Set<string>,
+): StoredVariant[] {
+  const list = (metadata as { variants?: StoredVariant[] } | null)?.variants
+  return Array.isArray(list)
+    ? list.filter((v) => v.variantId && savedIds.has(v.variantId))
+    : []
 }
 import {
   GENERATION_INPUT_FORMAT,
@@ -44,6 +95,7 @@ import {
   thoughtTail,
 } from './generation.constants'
 import { GenerationQueue } from './generation-queue.service'
+import { endRun, JobRun, readableError, startRun, storedRuns } from './job-runs'
 import { LlmNotConfiguredError } from './llm-not-configured.error'
 import { LlmClient } from './llm.client'
 import { PersonaSynthesizer } from './persona-synthesizer'
@@ -74,8 +126,10 @@ const VARIANT_LABELS = 'ABCDEFGH'
  * database row is the source of truth for status; BullMQ provides retries
  * with backoff, stalled-job recovery and cross-process events (SSE).
  *
- * Variants are written in one transaction at the end, so a retried attempt
- * never duplicates them, and only if the job was not cancelled meanwhile.
+ * Each design is saved as soon as it passes its checks (only while the job is
+ * still RUNNING), so the designer can open it while the next one is made. Its
+ * id is kept in the job's output metadata, so a retried attempt reuses it
+ * instead of making a duplicate.
  */
 @Processor(DESIGN_GENERATION_QUEUE, { autorun: false })
 export class DesignGenerationProcessor
@@ -83,6 +137,8 @@ export class DesignGenerationProcessor
   implements OnApplicationBootstrap, OnModuleDestroy
 {
   private readonly logger = new Logger(DesignGenerationProcessor.name)
+  /** The runs of the jobs this worker is running, kept in their metadata. */
+  private readonly runs = new Map<string, JobRun[]>()
   private readonly restarts: number
 
   constructor(
@@ -227,6 +283,8 @@ export class DesignGenerationProcessor
 
       return { variantIds: [], failedVariants: 0, personaId: null }
     }
+    // Every attempt is kept: a retry shows as a run of its own.
+    const runs = startRun(storedRuns(row.outputMetadata), Date.now())
     const claimed = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.generationJob.updateMany({
         where: { id, status: { in: ['QUEUED', 'RUNNING'] } },
@@ -236,6 +294,10 @@ export class DesignGenerationProcessor
           modelName: this.llm.model,
           modelProvider: this.llm.provider,
           error: null,
+          outputMetadata: {
+            ...jsonObject(row.outputMetadata),
+            runs,
+          } as unknown as Prisma.InputJsonObject,
         },
       })
       if (updated.count && !row.startedAt) {
@@ -258,11 +320,13 @@ export class DesignGenerationProcessor
     if (!claimed) {
       return { variantIds: [], failedVariants: 0, personaId: null }
     }
+    this.runs.set(id, runs)
     await this.cache.invalidate(projectId)
     this.logger.log(
       logEvent('generation.started', {
         job: id,
         attempt: job.attemptsMade + 1,
+        run: runs.length,
       }),
     )
 
@@ -275,6 +339,7 @@ export class DesignGenerationProcessor
       await job.updateProgress({
         stage: 'started',
         of: row.variantCount,
+        run: runs.length,
       } satisfies GenerationProgress)
       const artifact = input.synthesizePersona
         ? await this.personaArtifact(job, projectId, input, abort.signal)
@@ -293,31 +358,28 @@ export class DesignGenerationProcessor
             select: { name: true, label: true },
             orderBy: { createdAt: 'asc' },
           })
-      const results = await this.generateAll(
+      const kept = await this.prisma.uIVariant.findMany({
+        where: { generationJobId: id },
+        select: { id: true },
+      })
+      const summaries = await this.generateAll(
         job,
+        { projectId, roundId: row.roundId },
         row.variantCount,
         input,
         personas,
         abort.signal,
-        // A design added to a round must differ from the ones already in it.
+        artifact,
+        // A design added to a round must differ from the ones already in it
+        // (this includes the ones an earlier attempt of this job saved).
         existing.map((v) => ({
           title: `${v.label ? `Design ${v.label}: ` : ''}${v.name}`,
           rationale: 'Already in this round.',
         })),
+        savedVariants(row.outputMetadata, new Set(kept.map((v) => v.id))),
       )
-      await job.updateProgress({
-        stage: 'saving',
-        of: row.variantCount,
-      } satisfies GenerationProgress)
 
-      return await this.save(
-        id,
-        projectId,
-        row.roundId,
-        input,
-        results,
-        artifact,
-      )
+      return await this.finish(id, projectId, row.roundId, summaries, artifact)
     } catch (error) {
       await this.fail(job, projectId, row.roundId, error, abort.signal.aborted)
       throw error instanceof LlmNotConfiguredError || abort.signal.aborted
@@ -325,6 +387,7 @@ export class DesignGenerationProcessor
         : error
     } finally {
       clearInterval(watcher)
+      this.runs.delete(id)
     }
   }
 
@@ -438,27 +501,58 @@ export class DesignGenerationProcessor
     }
   }
 
+  /**
+   * Makes the designs one after another and saves each as soon as it passes.
+   * Designs an earlier attempt already saved (`reused`) are kept, not made
+   * again. Returns the trace of every design, in order.
+   */
   private async generateAll(
     job: Job<DesignGenerationJobData>,
+    where: { projectId: string; roundId: string },
     total: number,
     input: GenerationInput,
     personas: PersonaInput[],
     signal: AbortSignal,
+    artifact: PersonaArtifact | null,
     existing: Array<{ title: string; rationale: string }> = [],
-  ): Promise<TimedVariantResult[]> {
-    const results: TimedVariantResult[] = []
+    reused: StoredVariant[] = [],
+  ): Promise<StoredVariant[]> {
+    const id = job.data.generationJobId
+    const summaries: StoredVariant[] = []
     const previous: Array<{ title: string; rationale: string }> = [...existing]
+    const writeMetadata = (current?: { variant: number; startedAt: number }) =>
+      this.prisma.generationJob
+        .updateMany({
+          where: { id, status: 'RUNNING' },
+          data: {
+            outputMetadata: {
+              ...this.personaMetadata(artifact),
+              variants: summaries,
+              runs: this.runs.get(id) ?? [],
+              ...(current ? { current } : {}),
+            } as unknown as Prisma.InputJsonObject,
+          },
+        })
+        .catch(() => undefined)
 
     for (let index = 1; index <= total; index++) {
+      const kept = reused.find((v) => v.variant === index)
+      if (kept) {
+        summaries.push(kept)
+        continue
+      }
+      // Real timings for the trace (no estimates from text length). Stored
+      // when the design starts, so every browser shows the same elapsed time.
+      const variantStartedAt = Date.now()
+      await writeMetadata({ variant: index, startedAt: variantStartedAt })
       await job.updateProgress({
         stage: 'thinking',
         variant: index,
         of: total,
+        startedAt: variantStartedAt,
       } satisfies GenerationProgress)
       let lastSent = 0
       let lastStage: string | undefined = 'thinking'
-      // Real timings for the trace (no estimates from text length).
-      const variantStartedAt = Date.now()
       let thinkingSince: number | null = variantStartedAt
       let thinkingMs = 0
       // Assigned by the first run: the loop below always runs at least once.
@@ -481,7 +575,7 @@ export class DesignGenerationProcessor
         if (run > 0) {
           this.logger.warn(
             logEvent('generation.variant_restart', {
-              job: job.data.generationJobId,
+              job: id,
               variant: index,
               run,
             }),
@@ -519,6 +613,7 @@ export class DesignGenerationProcessor
                   thought: thoughtTail(progress.thought),
                   variant: index,
                   of: total,
+                  startedAt: variantStartedAt,
                 } satisfies GenerationProgress)
                 .catch(() => undefined)
             },
@@ -536,109 +631,65 @@ export class DesignGenerationProcessor
       if (thinkingSince !== null) {
         thinkingMs += finishedAt - thinkingSince
       }
-      results.push({
-        ...result,
-        timing: { thinkingMs, durationMs: finishedAt - variantStartedAt },
-      })
+      const timing = {
+        startedAt: variantStartedAt,
+        thinkingMs,
+        durationMs: finishedAt - variantStartedAt,
+      }
+      let variantId: string | undefined
       if (result.passed) {
         previous.push({ title: result.title, rationale: result.rationale })
+        await job.updateProgress({
+          stage: 'saving',
+          variant: index,
+          of: total,
+          startedAt: variantStartedAt,
+        } satisfies GenerationProgress)
+        variantId = await this.saveVariant(id, where, input, result)
       }
-      const currentSummaries = results.map((r, i) => ({
-        variant: i + 1,
-        passed: r.passed,
-        attempts: r.attempts,
-        thought: thoughtTail(r.thought, STORED_THOUGHT_CHARS),
-        ...traceFields(r),
-        ...(r.passed
-          ? {
-              title: r.title,
-              rationale: r.rationale,
-              warnings: r.report.warnings,
-              removed: r.report.removed,
-            }
-          : {}),
-      }))
-      await this.prisma.generationJob
-        .update({
-          where: { id: job.data.generationJobId },
-          data: {
-            outputMetadata: {
-              variants: currentSummaries,
-            } as Prisma.InputJsonObject,
-          },
-        })
-        .catch(() => undefined)
+      summaries.push(summarize(index, result, timing, variantId))
+      await writeMetadata()
+      if (variantId) {
+        await job.updateProgress({
+          stage: 'saved',
+          variant: index,
+          of: total,
+          variantId,
+        } satisfies GenerationProgress)
+      }
     }
 
-    return results
+    return summaries
   }
 
-  private async save(
-    id: string,
-    projectId: string,
-    roundId: string,
-    input: GenerationInput,
-    results: TimedVariantResult[],
-    artifact: PersonaArtifact | null,
-  ): Promise<DesignGenerationResult> {
-    const usage = results.reduce(
-      (sum, r) => ({
-        promptTokens: sum.promptTokens + r.usage.promptTokens,
-        completionTokens: sum.completionTokens + r.usage.completionTokens,
-      }),
-      artifact?.usage ?? { promptTokens: 0, completionTokens: 0 },
-    )
-    const summary = results.map((r, i) => ({
-      variant: i + 1,
-      passed: r.passed,
-      attempts: r.attempts,
-      thought: thoughtTail(r.thought, STORED_THOUGHT_CHARS),
-      ...traceFields(r),
-      ...('issues' in r
-        ? { issues: r.issues.slice(0, 20) }
-        : {
-            title: r.title,
-            rationale: r.rationale,
-            warnings: r.report.warnings,
-            removed: r.report.removed,
-          }),
-    }))
-    const metadata = {
-      usage,
+  private personaMetadata(artifact: PersonaArtifact | null) {
+    return {
       personaId: artifact?.id ?? null,
       personaThought:
         thoughtTail(artifact?.thought, STORED_THOUGHT_CHARS) ?? null,
-      variants: summary,
-    } as Prisma.InputJsonObject
-    const passed = results.filter(
-      (
-        r,
-      ): r is Extract<VariantResult, { passed: true }> & {
-        timing: VariantTiming
-      } => r.passed,
-    )
-    if (passed.length === 0) {
-      // Keep the per-variant issues; fail() then marks the job FAILED.
-      await this.prisma.generationJob.updateMany({
-        where: { id, status: 'RUNNING' },
-        data: { outputMetadata: metadata },
-      })
-      throw new UnrecoverableError(
-        `No design passed the HTML, accessibility and brand checks: ${firstIssues(results)}`,
-      )
     }
+  }
 
-    let refinement = false
-    const variantIds = await this.prisma.$transaction(async (tx) => {
-      const done = await tx.generationJob.updateMany({
+  /**
+   * Saves one design that passed, only while the job is still RUNNING (a
+   * cancelled job saves nothing more). New designs take the round's next free
+   * letter (A, B, … then the missing B when it is generated again);
+   * refinements keep their base's.
+   */
+  private async saveVariant(
+    id: string,
+    { projectId, roundId }: { projectId: string; roundId: string },
+    input: GenerationInput,
+    result: Extract<VariantResult, { passed: true }>,
+  ): Promise<string> {
+    const variantId = await this.prisma.$transaction(async (tx) => {
+      // Locks the job row: a cancel waits for this design to be saved (or
+      // this waits for the cancel, then saves nothing).
+      const running = await tx.generationJob.updateMany({
         where: { id, status: 'RUNNING' },
-        data: {
-          status: 'SUCCEEDED',
-          finishedAt: new Date(),
-          outputMetadata: metadata,
-        },
+        data: { updatedAt: new Date() },
       })
-      if (done.count === 0) {
+      if (running.count === 0) {
         throw new UnrecoverableError('Cancelled.')
       }
       const job = await tx.generationJob.findUniqueOrThrow({
@@ -648,13 +699,10 @@ export class DesignGenerationProcessor
           baseVariant: { select: { label: true } },
         },
       })
-      refinement = job.baseVariantId !== null
-      const existing = await tx.userStory.findMany({
+      const stories = await tx.userStory.findMany({
         where: { id: { in: input.stories.map((s) => s.id) }, projectId },
         select: { id: true },
       })
-      // New designs take the round's next free letters (A, B, … then the
-      // missing B when it is generated again); refinements keep their base's.
       const taken = new Set(
         (
           await tx.uIVariant.findMany({
@@ -663,31 +711,94 @@ export class DesignGenerationProcessor
           })
         ).map((v) => v.label),
       )
-      const freeLabels = [...VARIANT_LABELS].filter((l) => !taken.has(l))
-      const ids: string[] = []
-      for (const [i, result] of passed.entries()) {
-        const variant = await tx.uIVariant.create({
-          data: {
-            roundId,
-            generationJobId: id,
-            // Refinements keep their lineage; they are READY, never APPROVED.
-            parentVariantId: job.baseVariantId,
-            name: result.title,
-            // A refinement is a new version of its base, so it keeps its label.
-            label: job.baseVariant?.label ?? freeLabels[i] ?? VARIANT_LABELS[i],
-            uiLibrary: input.intent.designSystem,
-            html: result.html,
-            accessibility: result.report as unknown as Prisma.InputJsonObject,
-            status: 'READY',
-            stories: { connect: existing },
-          },
-          select: { id: true },
-        })
-        ids.push(variant.id)
-      }
+      const label =
+        job.baseVariant?.label ??
+        [...VARIANT_LABELS].find((l) => !taken.has(l)) ??
+        VARIANT_LABELS[0]
+      const variant = await tx.uIVariant.create({
+        data: {
+          roundId,
+          generationJobId: id,
+          // Refinements keep their lineage; they are READY, never APPROVED.
+          parentVariantId: job.baseVariantId,
+          name: result.title,
+          label,
+          uiLibrary: input.intent.designSystem,
+          html: result.html,
+          accessibility: result.report as unknown as Prisma.InputJsonObject,
+          status: 'READY',
+          stories: { connect: stories },
+        },
+        select: { id: true },
+      })
 
-      return ids
+      return variant.id
     })
+    await this.cache.invalidate(projectId)
+    this.logger.log(
+      logEvent('generation.variant_saved', { job: id, variant: variantId }),
+    )
+
+    return variantId
+  }
+
+  /** Ends the job: SUCCEEDED if any design was saved, else FAILED with why. */
+  private async finish(
+    id: string,
+    projectId: string,
+    roundId: string,
+    summaries: StoredVariant[],
+    artifact: PersonaArtifact | null,
+  ): Promise<DesignGenerationResult> {
+    const usage = summaries.reduce(
+      (sum, v) => ({
+        promptTokens: sum.promptTokens + v.promptTokens,
+        completionTokens: sum.completionTokens + v.completionTokens,
+      }),
+      artifact?.usage ?? { promptTokens: 0, completionTokens: 0 },
+    )
+    const runs = this.runs.get(id) ?? []
+    const metadata = {
+      usage,
+      ...this.personaMetadata(artifact),
+      variants: summaries,
+      runs,
+    } as unknown as Prisma.InputJsonObject
+    const variantIds = summaries.flatMap((v) =>
+      v.variantId ? [v.variantId] : [],
+    )
+    const failed = summaries.length - variantIds.length
+    if (variantIds.length === 0) {
+      // Keep the per-variant issues; fail() then marks the job FAILED.
+      await this.prisma.generationJob.updateMany({
+        where: { id, status: 'RUNNING' },
+        data: { outputMetadata: metadata },
+      })
+      throw new UnrecoverableError(
+        `No design passed the HTML, accessibility and brand checks: ${firstIssues(summaries)}`,
+      )
+    }
+    const done = await this.prisma.generationJob.updateMany({
+      where: { id, status: 'RUNNING' },
+      data: {
+        status: 'SUCCEEDED',
+        finishedAt: new Date(),
+        outputMetadata: {
+          ...metadata,
+          runs: endRun(runs, Date.now()),
+        } as unknown as Prisma.InputJsonObject,
+      },
+    })
+    if (done.count === 0) {
+      throw new UnrecoverableError('Cancelled.')
+    }
+    const refinement =
+      (
+        await this.prisma.generationJob.findUniqueOrThrow({
+          where: { id },
+          select: { baseVariantId: true },
+        })
+      ).baseVariantId !== null
     await this.cache.invalidate(projectId)
     // The worker runs outside any request, so the audit interceptor never sees
     // this: record it so the project's activity can link to the designs.
@@ -697,18 +808,13 @@ export class DesignGenerationProcessor
       action: 'GenerationJob.complete',
       entityType: 'GenerationJob',
       entityId: id,
-      changes: {
-        roundId,
-        variantIds,
-        refinement,
-        failedVariants: results.length - passed.length,
-      },
+      changes: { roundId, variantIds, refinement, failedVariants: failed },
     })
     this.logger.log(
       logEvent('generation.succeeded', {
         job: id,
         variants: variantIds.length,
-        failed: results.length - passed.length,
+        failed,
         persona: artifact?.id,
         promptTokens: usage.promptTokens,
         completionTokens: usage.completionTokens,
@@ -717,7 +823,7 @@ export class DesignGenerationProcessor
 
     return {
       variantIds,
-      failedVariants: results.length - passed.length,
+      failedVariants: failed,
       personaId: artifact?.id ?? null,
     }
   }
@@ -732,11 +838,21 @@ export class DesignGenerationProcessor
   ): Promise<void> {
     const id = job.data.generationJobId
     const message = error instanceof Error ? error.message : String(error)
-    const final =
-      cancelled ||
+    const ours =
       error instanceof UnrecoverableError ||
-      error instanceof LlmNotConfiguredError ||
-      job.attemptsMade + 1 >= (job.opts.attempts ?? 1)
+      error instanceof LlmNotConfiguredError
+    const final =
+      cancelled || ours || job.attemptsMade + 1 >= (job.opts.attempts ?? 1)
+    // Provider errors can be huge (one repeated the model's output hundreds
+    // of times): the job keeps a readable reason, the log the whole message.
+    const shown = ours ? message : readableError(message)
+    const stored = await this.prisma.generationJob
+      .findUnique({ where: { id }, select: { outputMetadata: true } })
+      .catch(() => null)
+    const outputMetadata = {
+      ...jsonObject(stored?.outputMetadata),
+      runs: endRun(storedRuns(stored?.outputMetadata), Date.now(), shown),
+    } as unknown as Prisma.InputJsonObject
     if (cancelled) {
       this.logger.log(logEvent('generation.cancelled', { job: id }))
     } else {
@@ -748,8 +864,17 @@ export class DesignGenerationProcessor
     const changed = await this.prisma.generationJob.updateMany({
       where: { id, status: 'RUNNING' },
       data: final
-        ? { status: 'FAILED', error: message, finishedAt: new Date() }
-        : { status: 'QUEUED', error: `Retrying after: ${message}` },
+        ? {
+            status: 'FAILED',
+            error: shown,
+            finishedAt: new Date(),
+            outputMetadata,
+          }
+        : {
+            status: 'QUEUED',
+            error: `Retrying after: ${shown}`,
+            outputMetadata,
+          },
     })
     await this.cache.invalidate(projectId)
     if (final && !cancelled && changed.count > 0) {
@@ -777,9 +902,16 @@ export class DesignGenerationProcessor
   }
 }
 
-function firstIssues(results: VariantResult[]): string {
+/** A stored JSON value as an object to spread (anything else: empty). */
+function jsonObject(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function firstIssues(results: StoredVariant[]): string {
   return results
-    .flatMap((r) => ('issues' in r ? r.issues : []))
+    .flatMap((r) => r.issues ?? [])
     .slice(0, 3)
     .map((i) => (i.criterion ? `WCAG ${i.criterion}: ` : '') + i.message)
     .join('; ')

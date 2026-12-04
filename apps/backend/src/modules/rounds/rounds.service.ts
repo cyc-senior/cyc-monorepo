@@ -20,6 +20,7 @@ import {
 } from 'rxjs'
 
 import { recordDecision } from '../../common/decisions'
+import { logEvent } from '../../common/logging/log-event'
 import { lockKey } from '../../common/db-lock'
 import { Page, paginate } from '../../common/dto/pagination.dto'
 import { Prisma } from '../../generated/prisma/client'
@@ -34,6 +35,17 @@ import {
   UpdateDesignRoundDto,
 } from './dto/design-round.dto'
 import { createNextRound } from './round-state'
+
+/** Why a draft stopped when the designer stopped it. */
+export const DRAFT_STOPPED = 'You stopped drafting this prompt.'
+/** Why a draft stopped when the queue no longer runs it. */
+export const DRAFT_LOST =
+  'Drafting stopped unexpectedly (the AI job was lost). Try again.'
+/**
+ * A draft the queue has never seen is only lost after this long: it is
+ * queued right after its row is created.
+ */
+const DRAFT_ENQUEUE_GRACE_MS = 30_000
 
 @Injectable()
 export class RoundsService {
@@ -375,6 +387,58 @@ export class RoundsService {
   }
 
   /**
+   * Stops a story's queued or running prompt draft. The worker notices the
+   * cancellation within a second and stops calling the LLM.
+   *
+   * @throws ConflictException when no draft is queued or running.
+   */
+  async cancelDraftPrompt(
+    projectId: string,
+    storyId: string,
+    userId: string,
+  ): Promise<{ status: 'CANCELLED'; error: string }> {
+    const runId = await this.prisma.$transaction(async (tx) => {
+      const story = await tx.userStory.findFirst({
+        where: { id: storyId, projectId, deletedAt: null },
+        select: { draftJobId: true },
+      })
+      if (!story) {
+        throw new NotFoundException('User story not found.')
+      }
+      const cancelled = story.draftJobId
+        ? await tx.promptDraftJob.updateMany({
+            where: {
+              id: story.draftJobId,
+              status: { in: ['QUEUED', 'RUNNING'] },
+            },
+            data: { status: 'CANCELLED', finishedAt: new Date() },
+          })
+        : { count: 0 }
+      if (!cancelled.count || !story.draftJobId) {
+        throw new ConflictException('The prompt draft has already finished.')
+      }
+      await tx.userStory.updateMany({
+        where: { id: storyId, draftJobId: story.draftJobId },
+        data: { draftStatus: 'CANCELLED', draftError: DRAFT_STOPPED },
+      })
+      await tx.auditLog.create({
+        data: {
+          projectId,
+          actorId: userId,
+          action: 'PromptDraftJob.cancel',
+          entityType: 'PromptDraftJob',
+          entityId: story.draftJobId,
+          changes: { storyId },
+        },
+      })
+      return story.draftJobId
+    })
+    await this.draftQueue.withdraw(runId).catch(() => undefined)
+
+    return { status: 'CANCELLED', error: DRAFT_STOPPED }
+  }
+
+  /**
    * Streams the drafting of a story's structured A/B prompt by attaching to
    * the background BullMQ job (or starting it if idle). Client disconnect does
    * not abort the worker.
@@ -471,6 +535,9 @@ export class RoundsService {
         data: story.draftError ?? 'Drafting the prompt failed.',
       }
     }
+    if (await this.failLostDraft(projectId, storyId, jobId)) {
+      return { type: 'error', data: DRAFT_LOST }
+    }
     return {
       type: 'progress',
       data: {
@@ -478,6 +545,66 @@ export class RoundsService {
         stage: 'drafting',
       },
     }
+  }
+
+  /**
+   * Marks a queued or running draft FAILED when the queue no longer runs it:
+   * its job is gone (e.g. Redis was flushed) or ended without the database
+   * knowing. Otherwise the page would show it drafting forever.
+   *
+   * @returns Whether the draft was found lost (and marked FAILED).
+   */
+  private async failLostDraft(
+    projectId: string,
+    storyId: string,
+    runId: string,
+  ): Promise<boolean> {
+    const state = await this.draftQueue.state(runId).catch(() => 'unknown')
+    if (state === 'missing') {
+      const run = await this.prisma.promptDraftJob.findUnique({
+        where: { id: runId },
+        select: { createdAt: true },
+      })
+      if (
+        !run ||
+        Date.now() - run.createdAt.getTime() < DRAFT_ENQUEUE_GRACE_MS
+      ) {
+        return false
+      }
+    } else if (state !== 'completed' && state !== 'failed') {
+      return false
+    }
+    // Conditional: a worker settling the draft meanwhile wins.
+    const failed = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.promptDraftJob.updateMany({
+        where: { id: runId, status: { in: ['QUEUED', 'RUNNING'] } },
+        data: { status: 'FAILED', finishedAt: new Date() },
+      })
+      if (!updated.count) {
+        return false
+      }
+      await tx.userStory.updateMany({
+        where: { id: storyId, draftJobId: runId },
+        data: { draftStatus: 'FAILED', draftError: DRAFT_LOST },
+      })
+      await tx.auditLog.create({
+        data: {
+          projectId,
+          action: 'PromptDraftJob.fail',
+          entityType: 'PromptDraftJob',
+          entityId: runId,
+          changes: { storyId, reason: 'lost', queueState: state },
+        },
+      })
+      return true
+    })
+    if (failed) {
+      this.logger.warn(
+        logEvent('prompt_draft.lost', { story: storyId, queueState: state }),
+      )
+    }
+
+    return failed
   }
 
   private completedEvent(prompt: Record<string, unknown>): MessageEvent {

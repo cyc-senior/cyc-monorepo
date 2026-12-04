@@ -105,6 +105,19 @@ export class UIVariantHistoryDto {
   lineage: UIVariantDto[]
 }
 
+/** A kit component the design restyles. */
+export class KitOverrideDto {
+  /** Readable component name, e.g. "List item button". */
+  component: string
+
+  /** Visual properties changed, e.g. `["border", "border-radius"]`. */
+  @ApiProperty({ type: [String] })
+  properties: string[]
+
+  /** Text in the restyled elements' markup: `MuiCard-` or `data-slot="card"`. */
+  match: string
+}
+
 export class UIVariantDto {
   @ApiProperty({ format: 'uuid' })
   id: string
@@ -158,6 +171,13 @@ export class UIVariantDto {
 
   @ApiProperty({ type: [String], format: 'uuid' })
   storyIds: string[]
+
+  /**
+   * Kit components this design's own CSS restyles (it no longer follows the
+   * selected UI kit there), e.g. `[{ component: "Card", properties: ["border"] }]`.
+   */
+  @ApiProperty({ type: [KitOverrideDto] })
+  kitOverrides: KitOverrideDto[]
 
   createdAt: Date
 

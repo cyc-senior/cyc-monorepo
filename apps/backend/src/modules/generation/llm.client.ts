@@ -67,12 +67,18 @@ export class LlmClient {
     onDelta?: (receivedChars: number) => void
     /** Called as reasoning/thinking tokens arrive. */
     onThoughtDelta?: (thoughtDelta: string, totalThought: string) => void
+    /** This request's reasoning effort, instead of LLM_REASONING_EFFORT. */
+    reasoningEffort?: EnvironmentVariables['LLM_REASONING_EFFORT']
+    /** Skip reasoning for this request, instead of LLM_DISABLE_THINKING. */
+    disableThinking?: boolean
   }): Promise<StructuredCompletion> {
     if (!this.client) {
       throw new LlmNotConfiguredError()
     }
     const started = Date.now()
     const model = this.model
+    const reasoningEffort = options.reasoningEffort ?? this.reasoningEffort
+    const disableThinking = options.disableThinking ?? this.disableThinking
     const body = {
       model,
       messages: options.messages,
@@ -89,11 +95,11 @@ export class LlmClient {
         },
       },
       // vLLM chat-template switch: skip the reasoning phase.
-      ...(this.disableThinking
+      ...(disableThinking
         ? { chat_template_kwargs: { enable_thinking: false } }
         : {}),
-      ...(!this.disableThinking && this.reasoningEffort
-        ? { reasoning_effort: this.reasoningEffort }
+      ...(!disableThinking && reasoningEffort
+        ? { reasoning_effort: reasoningEffort }
         : {}),
     }
     const stream = await this.client.chat.completions.create(body, {
