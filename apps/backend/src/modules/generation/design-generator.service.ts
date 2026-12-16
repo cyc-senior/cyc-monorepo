@@ -13,6 +13,7 @@ import {
 } from '../design/html/check-html'
 import { MAX_HTML_BYTES } from '../design/html/sanitize-html-design'
 import { applyUiKit, normalizeKitMarkup } from '../design/html/ui-kits'
+import { defaultIconSet } from '../design/html/ui-kits/brand'
 import {
   accessibilityStandard,
   asConversation,
@@ -123,6 +124,8 @@ export class DesignGenerator {
       designSystem: input.intent.designSystem,
       requireKit: true,
       standard: accessibilityStandard(input.intent.designStandards),
+      iconSet:
+        input.intent.iconSet ?? defaultIconSet(input.intent.designSystem),
     }
     const usage: Usage = { promptTokens: 0, completionTokens: 0 }
     let issues: HtmlIssue[] = []
@@ -187,6 +190,7 @@ export class DesignGenerator {
           input.intent.designSystem,
           input.intent.colors,
           contrastMinimums(context.standard).normal,
+          { fonts: input.intent.fonts, iconSet: context.iconSet },
         )
         // Guardrail: text colors that miss the contrast minimum on their own
         // background are adjusted instead of failing the design.

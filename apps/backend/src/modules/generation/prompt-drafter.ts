@@ -4,9 +4,14 @@ import { z } from 'zod'
 import { llmJsonSchema } from '../../common/json-schema'
 import {
   DesignIntent,
+  Scenario,
   UserPersona,
   UserStory,
 } from '../../generated/prisma/client'
+import { ICON_SETS } from '../design/html/icons/icon-sets'
+import { parseExtraColors } from '../design/html/ui-kits/brand'
+import { parseSteps } from '../design/scenario-steps'
+import { renderFeature } from './gherkin'
 import { LlmClient, LlmMessage } from './llm.client'
 
 const text = (max: number, description: string) =>
@@ -27,7 +32,7 @@ const draftPromptSchema = z
     problem: text(2000, 'The core user problem or friction being addressed'),
     mustUse: text(
       2000,
-      'Design system, accessibility standards, brand colors, and guidelines',
+      'Design system, accessibility standards, brand colors, fonts, icon set, and guidelines',
     ),
     comparisonQuestion: text(
       500,
@@ -47,11 +52,11 @@ export type DraftPromptResult = z.infer<typeof draftPromptSchema>
 const DRAFT_PROMPT_JSON_SCHEMA = llmJsonSchema(draftPromptSchema)
 
 const SYSTEM_PROMPT =
-  'You are an expert UX design strategist. Your task is to draft a structured prompt for A/B UI variant generation based on the user story, design intent, and persona. Keep Variant A and B differing in exactly one key dimension (e.g. single-page direct flow vs staged guided flow).'
+  'You are an expert UX design strategist. Your task is to draft a structured prompt for A/B UI variant generation based on the feature, its Gherkin acceptance scenarios, the design intent, and the persona. Keep Variant A and B differing in exactly one key dimension (e.g. single-page direct flow vs staged guided flow). A user must be able to pass every acceptance scenario in both variants: vary how the interface gets them there, never drop or change what a scenario requires.'
 
 /** What a structured prompt is drafted from. */
 export interface DraftPromptInput {
-  story: UserStory
+  story: UserStory & { scenarios?: Scenario[] }
   intent: DesignIntent | null
   persona: UserPersona | null
 }
@@ -101,17 +106,31 @@ export function draftPromptConversation({
   const designSystem = intent?.designSystem === 'MUI' ? 'Material UI' : 'shadcn'
   const standard = intent?.designStandards?.[0] || 'WCAG 2.2 AA'
   const color = intent?.primaryColor || '#F2652A'
+  const fonts = [
+    intent?.headingFont && `Use ${intent.headingFont} for headings.`,
+    intent?.bodyFont && `Use ${intent.bodyFont} for body text.`,
+  ].filter(Boolean)
+  const icons = intent?.iconSet
+    ? [`Use icons from ${ICON_SETS[intent.iconSet].label}.`]
+    : []
 
   return [
     { role: 'system', content: SYSTEM_PROMPT },
     {
       role: 'user',
       content: JSON.stringify({
-        userStory: {
+        feature: {
           title: story.title,
           description: story.description,
           problemStatement: story.problemStatement,
           acceptanceCriteria: story.acceptanceCriteria,
+          gherkin: renderFeature({
+            ...story,
+            scenarios: (story.scenarios ?? []).map((scenario) => ({
+              name: scenario.name,
+              steps: parseSteps(scenario.steps),
+            })),
+          }),
         },
         designIntent: intent
           ? {
@@ -121,6 +140,15 @@ export function draftPromptConversation({
               primaryColor: intent.primaryColor,
               secondaryColor: intent.secondaryColor,
               accentColor: intent.accentColor,
+              neutralColor: intent.neutralColor,
+              successColor: intent.successColor,
+              warningColor: intent.warningColor,
+              errorColor: intent.errorColor,
+              infoColor: intent.infoColor,
+              extraColors: parseExtraColors(intent.extraColors),
+              headingFont: intent.headingFont,
+              bodyFont: intent.bodyFont,
+              iconSet: intent.iconSet ? ICON_SETS[intent.iconSet].label : null,
               brandGuidelines: intent.brandGuidelines,
               toneOfVoice: intent.toneOfVoice,
             }
@@ -142,7 +170,13 @@ export function draftPromptConversation({
           problem:
             story.problemStatement ||
             'Users need a more efficient way to accomplish this task.',
-          mustUse: `Use ${designSystem} components only and meet ${standard}. Use ${color} for primary actions. Keep copy plain and friendly, and provide clear user feedback.`,
+          mustUse: [
+            `Use ${designSystem} components only and meet ${standard}.`,
+            `Use ${color} for primary actions.`,
+            ...fonts,
+            ...icons,
+            'Keep copy plain and friendly, and provide clear user feedback.',
+          ].join(' '),
         },
       }),
     },

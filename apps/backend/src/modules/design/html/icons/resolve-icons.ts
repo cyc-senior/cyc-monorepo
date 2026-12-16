@@ -314,7 +314,7 @@ export function unknownIcons(html: string, set: IconSet): string[] {
   const doc = html.replace(RUNTIME, '')
   outsideScripts(doc, (part) => {
     for (const match of part.matchAll(
-      /<[a-z][^<>]*\bdata-icon\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+      /<i\b[^<>]*\bdata-icon\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
     )) {
       names.add(match[1] ?? match[2])
     }
