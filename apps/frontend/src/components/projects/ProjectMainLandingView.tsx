@@ -23,6 +23,7 @@ import {
   UserGroupIcon,
   Analytics01Icon,
   Edit02Icon,
+  FolderAddIcon,
 } from "@hugeicons/core-free-icons";
 import type { AuditLogItem } from "@/lib/project-client";
 import { localizeAuditLog } from "@/lib/audit-localization";
@@ -32,6 +33,7 @@ import {
   getActivityButton,
 } from "@/lib/project-activity";
 import { EditProjectDialog } from "./EditProjectDialog";
+import { ProjectEmptyState } from "./ProjectEmptyState";
 import { useProjectOverview } from "./use-project-overview";
 import { storyCode } from "@/lib/design-cycle";
 import { StoryCard } from "@/components/projects/StoryCard";
@@ -98,6 +100,19 @@ export function ProjectMainLandingView({
   const latestStories = newestStories.slice(0, OVERVIEW_STORY_COUNT);
   // Only designers can edit or delete stories (design:write).
   const canEditStories = project?.role === "DESIGNER";
+  // Shared by the Overview and Features tabs.
+  const noFeaturesEmptyState = (
+    <ProjectEmptyState
+      icon={FolderAddIcon}
+      title="No features yet"
+      description="Add a feature to start. AI builds an A and a B, testers try both, and you get a report."
+      action={
+        canEditStories
+          ? { href: `/projects/${projectId}/features/new`, label: "New feature" }
+          : undefined
+      }
+    />
+  );
 
   const latestAuditLogs = React.useMemo(() => {
     return [...auditLogs]
@@ -230,56 +245,8 @@ export function ProjectMainLandingView({
 
         <TabsContent value="overview" className="mt-0 outline-hidden">
           {stories.length === 0 ? (
-            /* Screen 14A: No user stories yet (Figma Node 815:11884) */
-            <div className="w-full rounded-[14px] bg-[#15095d] text-white py-16 sm:py-20 px-6 sm:px-12 flex flex-col items-center justify-center text-center shadow-xs">
-              <div className="mb-6 flex items-center justify-center">
-                <svg
-                  width="40"
-                  height="40"
-                  viewBox="0 0 40 40"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="text-white"
-                >
-                  <path
-                    d="M3.33 13.33V8.33C3.33 6.49 4.82 5 6.67 5H15.42C16.3 5 17.15 5.35 17.77 5.98L20.55 8.76C21.18 9.38 22.02 9.74 22.91 9.74H33.33C35.18 9.74 36.67 11.23 36.67 13.07V20"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M3.33 15C3.33 13.16 4.82 11.67 6.67 11.67H33.33C35.18 11.67 36.67 13.16 36.67 15V31.67C36.67 33.51 35.18 35 33.33 35H6.67C4.82 35 3.33 33.51 3.33 31.67V15Z"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M26.67 25H33.33M30 21.67V28.33"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-
-              <h2 className="text-2xl sm:text-3xl font-heading font-medium tracking-tight text-white">
-                No features yet
-              </h2>
-
-              <p className="text-base text-slate-200 mt-2 max-w-xl mx-auto leading-relaxed">
-                Add a feature to start. AI builds an A and a B, testers try both, and you get a report.
-              </p>
-
-              <Link
-                href={`/projects/${projectId}/features/new`}
-                className="mt-6 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#9ae600] text-[#35530e] font-medium text-sm hover:bg-[#8ee000] active:scale-[0.98] transition-all shadow-xs cursor-pointer"
-              >
-                <HugeIcon icon={Add01Icon} size={16} />
-                <span>New feature</span>
-              </Link>
-            </div>
+            /* Screen 14A: No features yet (Figma Node 815:11884) */
+            noFeaturesEmptyState
           ) : (
             /* Screen 14: Project main page with stories (Figma Node 815:12229) */
             <div className="space-y-8">
@@ -488,19 +455,16 @@ export function ProjectMainLandingView({
         </TabsContent>
 
         <TabsContent value="stories" className="mt-0 outline-hidden">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              {/* "New feature" lives in the page header, above the tabs. */}
-              <h2 className="text-xl font-heading font-medium text-foreground">
-                All features ({stories.length})
-              </h2>
-            </div>
-
-            {stories.length === 0 ? (
-              <div className="rounded-[14px] border border-border bg-card p-12 text-center text-muted-foreground">
-                <p className="text-sm">No features created yet.</p>
+          {stories.length === 0 ? (
+            noFeaturesEmptyState
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                {/* "New feature" lives in the page header, above the tabs. */}
+                <h2 className="text-xl font-heading font-medium text-foreground">
+                  All features ({stories.length})
+                </h2>
               </div>
-            ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {newestStories.map((story) => (
                   <StoryCard
@@ -513,32 +477,18 @@ export function ProjectMainLandingView({
                   />
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="sessions" className="mt-0 outline-hidden">
           {sessions.length === 0 ? (
-            <div className="w-full rounded-[14px] bg-[#15095d] text-white py-16 sm:py-20 px-6 sm:px-12 flex flex-col items-center justify-center text-center shadow-xs">
-              <div className="mb-6 flex items-center justify-center">
-                <HugeIcon icon={UserGroupIcon} size={40} className="text-white" />
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-heading font-medium tracking-tight text-white">
-                No test sessions yet
-              </h2>
-              <p className="text-base text-slate-200 mt-2 max-w-xl mx-auto leading-relaxed">
-                Test sessions let real users test your design variants. Once your design round has approved variants, create a test session and invite testers.
-              </p>
-              <Button
-                asChild
-                className="mt-6 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#9ae600] text-[#35530e] hover:bg-[#8ee000] font-medium text-sm transition-all shadow-xs cursor-pointer"
-              >
-                <Link href={`/projects/${projectId}/sessions/new`}>
-                  <HugeIcon icon={Add01Icon} size={16} />
-                  <span>New test session</span>
-                </Link>
-              </Button>
-            </div>
+            <ProjectEmptyState
+              icon={UserGroupIcon}
+              title="No test sessions yet"
+              description="Test sessions let real users test your design variants. Once your design round has approved variants, create a test session and invite testers."
+              action={{ href: `/projects/${projectId}/sessions/new`, label: "New test session" }}
+            />
           ) : (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -575,26 +525,12 @@ export function ProjectMainLandingView({
 
         <TabsContent value="reports" className="mt-0 outline-hidden">
           {reports.length === 0 ? (
-            <div className="w-full rounded-[14px] bg-[#15095d] text-white py-16 sm:py-20 px-6 sm:px-12 flex flex-col items-center justify-center text-center shadow-xs">
-              <div className="mb-6 flex items-center justify-center">
-                <HugeIcon icon={Analytics01Icon} size={40} className="text-white" />
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-heading font-medium tracking-tight text-white">
-                No stakeholder reports yet
-              </h2>
-              <p className="text-base text-slate-200 mt-2 max-w-xl mx-auto leading-relaxed">
-                Stakeholder reports synthesize findings for Clients, Developers, and Project Managers from test round evaluations.
-              </p>
-              <Button
-                asChild
-                className="mt-6 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#9ae600] text-[#35530e] hover:bg-[#8ee000] font-medium text-sm transition-all shadow-xs cursor-pointer"
-              >
-                <Link href={`/projects/${projectId}/reports/generate`}>
-                  <HugeIcon icon={Add01Icon} size={16} />
-                  <span>Generate report</span>
-                </Link>
-              </Button>
-            </div>
+            <ProjectEmptyState
+              icon={Analytics01Icon}
+              title="No stakeholder reports yet"
+              description="Stakeholder reports synthesize findings for Clients, Developers, and Project Managers from test round evaluations."
+              action={{ href: `/projects/${projectId}/reports/generate`, label: "Generate report" }}
+            />
           ) : (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
