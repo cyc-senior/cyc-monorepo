@@ -71,6 +71,8 @@ export interface CustomRequestConfig extends AxiosRequestConfig {
   cacheMinutes?: number;
   forceRefresh?: boolean;
   body?: unknown; // Fetch-compatible alias for data
+  /** A POST that only computes an answer: it changes nothing, so no cached reads are cleared. */
+  readOnly?: boolean;
   _retry?: boolean;
 }
 
@@ -163,7 +165,8 @@ api.interceptors.request.use(
 // so callers never need to invalidate by hand.
 api.interceptors.response.use((response: AxiosResponse) => {
   const method = (response.config.method || "get").toLowerCase();
-  if (method !== "get" && method !== "head" && method !== "options") {
+  const readOnly = (response.config as CustomRequestConfig).readOnly;
+  if (method !== "get" && method !== "head" && method !== "options" && !readOnly) {
     const url = response.config.url || "";
     invalidateAfterWrite(url);
     authChannel?.postMessage({ type: "API_WRITE", url });

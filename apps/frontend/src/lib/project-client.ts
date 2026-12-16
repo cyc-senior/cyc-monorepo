@@ -40,14 +40,40 @@ export interface ProjectDetails {
 
 export type UiLibrary = "SHADCN" | "MUI";
 
+export type IconSetId =
+  | "LUCIDE"
+  | "MATERIAL_SYMBOLS"
+  | "HUGEICONS"
+  | "HEROICONS"
+  | "TABLER"
+  | "PHOSPHOR";
+
+/** A brand colour outside the standard roles. */
+export interface ExtraColor {
+  name: string;
+  hex: string;
+  usage: string;
+}
+
 export interface DesignIntentPayload {
   statement?: string;
   designSystem: UiLibrary;
   designStandards?: string[];
   designGuidelines?: string;
   primaryColor: string;
-  secondaryColor: string;
-  accentColor: string;
+  /** Null: the design system's own colour. The same for the roles below. */
+  secondaryColor?: string | null;
+  accentColor?: string | null;
+  neutralColor?: string | null;
+  successColor?: string | null;
+  warningColor?: string | null;
+  errorColor?: string | null;
+  infoColor?: string | null;
+  extraColors?: ExtraColor[];
+  /** Google Fonts families; null: the design system's own font. */
+  headingFont?: string | null;
+  bodyFont?: string | null;
+  iconSet?: IconSetId;
   brandGuidelines?: string;
   toneOfVoice?: string;
 }
@@ -62,6 +88,15 @@ export interface DesignIntentDetail {
   primaryColor?: string | null;
   secondaryColor?: string | null;
   accentColor?: string | null;
+  neutralColor?: string | null;
+  successColor?: string | null;
+  warningColor?: string | null;
+  errorColor?: string | null;
+  infoColor?: string | null;
+  extraColors?: ExtraColor[];
+  headingFont?: string | null;
+  bodyFont?: string | null;
+  iconSet?: IconSetId;
   brandGuidelines?: string | null;
   toneOfVoice?: string | null;
   legacyBrief?: unknown;
