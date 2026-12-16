@@ -75,8 +75,6 @@ export function SidebarHeader({ onToggleSidebar }: SidebarHeaderProps) {
       // Pages named as in the sidebar's project tree.
       const pages: Array<[string, string]> = [
         ["/setup/intent", "Design intent"],
-        ["/setup/preview", "Design system"],
-        ["/intent/preview", "Design system"],
         ["/intent", "Design intent"],
         ["/team", "Team & roles"],
         ["/overview", "Overview"],

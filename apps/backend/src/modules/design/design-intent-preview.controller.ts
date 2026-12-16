@@ -1,11 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  HttpStatus,
-  Post,
-} from '@nestjs/common'
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common'
 import { ApiTags } from '@nestjs/swagger'
 
 import { UuidParam } from '../../common/decorators/uuid-param.decorator'
@@ -24,20 +17,9 @@ export class DesignIntentPreviewController {
   constructor(private readonly previews: DesignIntentPreviewService) {}
 
   /**
-   * Preview the saved design intent as a page of UI kit components, with the
-   * project's colors, fonts and icon set. No LLM involved.
-   *
-   * @throws {404} The design intent is not defined yet.
+   * Preview a design intent, saved or not, as a page of UI kit components with
+   * its colors, fonts and icon set. No LLM involved, and nothing is stored.
    */
-  @Get()
-  @Authorize(Permission.DesignRead)
-  saved(
-    @UuidParam('projectId') projectId: string,
-  ): Promise<DesignSystemPreviewDto> {
-    return this.previews.saved(projectId)
-  }
-
-  /** Preview a design intent that has not been saved. Nothing is stored. */
   @Post()
   @HttpCode(HttpStatus.OK)
   @Authorize(Permission.DesignRead)

@@ -39,7 +39,7 @@ export function CiGuidelineField({ value, error, onChange }: CiGuidelineFieldPro
   return (
     <>
                 {/* CI Guideline */}
-                <div className="space-y-2 pt-2">
+                <div className="space-y-2">
                   <FormField
                     id="ci-guideline"
                     label="CI guideline"
@@ -58,7 +58,7 @@ export function CiGuidelineField({ value, error, onChange }: CiGuidelineFieldPro
                   </FormField>
 
                   {/* Upload row matching Figma Node 815:10158 */}
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 pt-1">
+                  <div className="flex flex-col @md:flex-row items-start @md:items-center gap-3 pt-1">
                     <Button
                       type="button"
                       variant="outline"

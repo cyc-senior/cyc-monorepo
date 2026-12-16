@@ -3,6 +3,11 @@
 import * as React from "react";
 import Link from "next/link";
 import {
+  useDefaultLayout,
+  type GroupImperativeHandle,
+  type LayoutStorage,
+} from "react-resizable-panels";
+import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Tick02Icon,
@@ -10,6 +15,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { FormAlert } from "@/components/ui/form-field";
 import { HugeIcon } from "@/components/ui/huge-icon";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable";
+import { StepProgress } from "@/components/wizard/StepProgress";
+import { useSidebarMode } from "@/contexts/sidebar-context";
+import { cn } from "@/lib/utils";
 import { useFieldErrors, type FieldErrors } from "@/lib/use-field-errors";
 import { serverFieldErrors } from "@/lib/server-field-errors";
 import { defaultIconSet } from "@/lib/design-system-client";
@@ -36,7 +49,8 @@ import {
 import { CiGuidelineField } from "./design-intent/CiGuidelineField";
 import { DesignSystemSection } from "./design-intent/DesignSystemSection";
 import { IconSetSection } from "./design-intent/IconSetSection";
-import { IntentChecklist } from "./design-intent/IntentChecklist";
+import { IntentPreviewPane, type TileFocus } from "./design-intent/IntentPreviewPane";
+import { IntentSection, type SectionStatus } from "./design-intent/IntentSection";
 import { PersonasSection } from "./design-intent/PersonasSection";
 import { ToneOfVoiceSection } from "./design-intent/ToneOfVoiceSection";
 import { TypographySection } from "./design-intent/TypographySection";
@@ -112,11 +126,81 @@ const INTENT_LABELS = {
   statement: "Notes",
 };
 
+type SectionId =
+  | "personas"
+  | "design-system"
+  | "colors"
+  | "typography"
+  | "icons"
+  | "ci"
+  | "tone";
+
+/** The preview tile a section is about; sections without one leave the preview as it is. */
+const SECTION_TILES: Partial<Record<SectionId, string>> = {
+  "design-system": "buttons",
+  colors: "colors",
+  typography: "type",
+  icons: "icons",
+};
+
+/** The section a field's control is in, to open it when the field has an error. */
+function sectionOf(field: IntentField): SectionId {
+  if (field.startsWith("brand-color-") || field.startsWith("extra-color-")) return "colors";
+  switch (field) {
+    case "heading-font":
+    case "body-font":
+      return "typography";
+    case "icon-set":
+      return "icons";
+    case "ci-guideline":
+      return "ci";
+    case "tone-of-voice":
+    case "tone-notes":
+      return "tone";
+    default:
+      return "design-system";
+  }
+}
+
+const CONFIG_DEFAULT_PERCENT = 40;
+const CONFIG_MIN_PX = 380;
+
+/** localStorage for the split layout; never throws (private mode, blocked storage). */
+const safeLocalStorage: LayoutStorage = {
+  getItem: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {}
+  },
+};
+
+const DESKTOP_QUERY = "(min-width: 1024px)";
+
+/** Split view from 1024px up; assumed on the server so desktop never flashes tabs. */
+function useIsDesktop(): boolean {
+  return React.useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(DESKTOP_QUERY);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(DESKTOP_QUERY).matches,
+    () => true
+  );
+}
+
 /**
- * The design intent form (personas, UI library, accessibility, brand colours,
- * CI guideline, typography, icon set, tone of voice) shared by the setup wizard
- * and the edit page. The page around it owns the header, so the mode is known
- * from the route instead of guessed after the intent loads.
+ * The design intent (personas, UI library, accessibility, brand colours,
+ * typography, icon set, CI guideline, tone of voice) next to a live preview of
+ * the design system it makes. Fills the page; shared by the setup wizard and
+ * the edit page.
  */
 export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignIntentFormProps) {
   const [designSystem, setDesignSystem] = React.useState<UiLibrary>("SHADCN");
@@ -138,6 +222,44 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
   const { errors, setErrors, clearFieldError, focusFirstError } =
     useFieldErrors<IntentField>();
   const isEditMode = mode === "edit";
+
+  const [openSections, setOpenSections] = React.useState<ReadonlySet<SectionId>>(
+    () => new Set<SectionId>(["personas"])
+  );
+  const [tileFocus, setTileFocus] = React.useState<TileFocus | null>(null);
+  const toggleSection = (id: SectionId) => {
+    const next = new Set(openSections);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+      const tile = SECTION_TILES[id];
+      if (tile) setTileFocus((prev) => ({ tile, seq: (prev?.seq ?? 0) + 1 }));
+    }
+    setOpenSections(next);
+  };
+  /** Shows the fields that have errors, so the first one can take focus. */
+  const revealErrors = (found: FieldErrors<IntentField>) => {
+    const fields = Object.keys(found) as IntentField[];
+    if (fields.length === 0) return;
+    setOpenSections((prev) => new Set([...prev, ...fields.map(sectionOf)]));
+  };
+
+  const isDesktop = useIsDesktop();
+  // Narrow screens have no room for the full sidebar next to the form.
+  useSidebarMode(isDesktop ? "default" : "rail");
+  /** Below 1024px the form and the preview are tabs instead of a split. */
+  const [narrowTab, setNarrowTab] = React.useState<"edit" | "preview">("edit");
+  const splitRef = React.useRef<HTMLDivElement | null>(null);
+  const splitApi = React.useRef<GroupImperativeHandle | null>(null);
+  const splitLayout = useDefaultLayout({ id: "design-intent-split", storage: safeLocalStorage });
+  /** Double-click on the handle: back to the default width. */
+  const resetSplit = React.useCallback(() => {
+    const width = splitRef.current?.getBoundingClientRect().width;
+    if (!width || !splitApi.current) return;
+    const config = Math.min(50, Math.max(CONFIG_DEFAULT_PERCENT, (CONFIG_MIN_PX / width) * 100));
+    splitApi.current.setLayout({ config, preview: 100 - config });
+  }, []);
 
   React.useEffect(() => {
     async function loadData() {
@@ -207,7 +329,11 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
     bodyFont,
     iconSet,
   };
-  const { preview, failed: previewFailed } = useDesignSystemPreview(projectId, draft, loaded);
+  const {
+    preview,
+    updating: previewUpdating,
+    failed: previewFailed,
+  } = useDesignSystemPreview(projectId, draft, loaded);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -232,6 +358,7 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
       if (!color.usage.trim()) invalid[`extra-color-${i}-usage`] = "Say what the colour is used for.";
     });
     setErrors(invalid);
+    revealErrors(invalid);
     setServerError(null);
     if (Object.keys(invalid).length > 0) {
       focusFirstError(INTENT_FIELD_ORDER);
@@ -265,6 +392,7 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
         labels: INTENT_LABELS,
       });
       setErrors(server.fieldErrors);
+      revealErrors(server.fieldErrors);
       setServerError(server.formError);
       focusFirstError(INTENT_FIELD_ORDER);
     } finally {
@@ -274,18 +402,66 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
 
   const colorCount =
     COLOR_ROLES.filter((role) => colors[role] !== null).length + extras.length;
-  const moreColors = colorCount - 1;
-  const fontNames = [...new Set([headingFont, bodyFont].filter(Boolean))].join(" and ");
+  const status: Record<SectionId, SectionStatus> = {
+    personas: { done: personas.length > 0, count: String(personas.length) },
+    "design-system": { done: Boolean(accessibilityStandard) },
+    colors: {
+      done: Boolean(colors.primary),
+      count: colorCount > 1 ? `+${colorCount - 1}` : undefined,
+    },
+    typography: { done: true },
+    icons: { done: true },
+    ci: { done: Boolean(ciGuideline.trim()) },
+    tone: {
+      done: toneTags.length > 0 || Boolean(toneNotes.trim()),
+      count: toneTags.length > 0 ? String(toneTags.length) : undefined,
+    },
+  };
+  const statuses = Object.values(status);
+  // The project's description counts as done: it was given with the project.
+  const doneCount = 1 + statuses.filter((item) => item.done).length;
 
-  return (
-    <div className="space-y-8">
-      <FormAlert message={serverError} />
+  const section = (id: SectionId, title: string, children: React.ReactNode) => (
+    <IntentSection
+      title={title}
+      status={status[id]}
+      open={openSections.has(id)}
+      onToggle={() => toggleSection(id)}
+    >
+      {children}
+    </IntentSection>
+  );
 
-      <div className="flex flex-col items-start gap-8 lg:flex-row">
-        <div className="w-full min-w-0 flex-1 space-y-4">
+  const configSection = (
+    <section
+      aria-label="Design intent"
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+    >
+      <header className="shrink-0 space-y-1 border-b border-border px-4 py-3">
+        {isEditMode ? (
+          <h1 className="font-heading text-lg font-medium text-foreground">Design intent</h1>
+        ) : (
+          <StepProgress currentStep={2} stepName="Design intent" />
+        )}
+        <p className="text-xs text-muted-foreground">
+          {doneCount} of {statuses.length + 1} done. AI uses this for every A/B it builds, and you
+          can change it later.
+        </p>
+      </header>
+
+      {/* relative: absolutely positioned helpers (hidden selects, sr-only inputs) stay in here. */}
+      <div className="@container relative min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+        {/* Outside the form: the persona dialog has a form of its own. */}
+        {section(
+          "personas",
+          "Personas",
           <PersonasSection projectId={projectId} personas={personas} onChange={setPersonas} />
+        )}
 
-          <form id="design-intent-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        <form id="design-intent-form" onSubmit={handleSubmit} noValidate className="space-y-2">
+          {section(
+            "design-system",
+            "Design system & accessibility",
             <DesignSystemSection
               designSystem={designSystem}
               accessibilityStandard={accessibilityStandard}
@@ -301,18 +477,16 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
                 setAccessibilityStandard(value);
                 clearFieldError("accessibility");
               }}
-              previewHtml={preview?.html ?? null}
-              previewFailed={previewFailed}
             />
+          )}
 
-            <div className="space-y-4 rounded-[14px] border border-border bg-card p-6 shadow-xs">
-              <div className="space-y-1">
-                <h3 className="font-heading text-xl font-medium text-foreground">Brand & CI</h3>
-                <p className="text-sm text-muted-foreground">
-                  Give each colour a job. Only the primary colour is required.
-                </p>
-              </div>
-
+          {section(
+            "colors",
+            "Brand colours",
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Give each colour a job. Only the primary colour is required.
+              </p>
               <BrandColorsField
                 values={colors}
                 extras={extras}
@@ -322,17 +496,12 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
                 onExtrasChange={setExtras}
                 onClearErrors={(ids) => ids.forEach(clearFieldError)}
               />
-
-              <CiGuidelineField
-                value={ciGuideline}
-                error={errors["ci-guideline"]}
-                onChange={(value) => {
-                  setCiGuideline(value);
-                  clearFieldError("ci-guideline");
-                }}
-              />
             </div>
+          )}
 
+          {section(
+            "typography",
+            "Typography",
             <TypographySection
               designSystem={designSystem}
               headingFont={headingFont}
@@ -347,7 +516,11 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
                 clearFieldError("body-font");
               }}
             />
+          )}
 
+          {section(
+            "icons",
+            "Icon set",
             <IconSetSection
               value={iconSet}
               error={errors["icon-set"]}
@@ -356,7 +529,24 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
                 clearFieldError("icon-set");
               }}
             />
+          )}
 
+          {section(
+            "ci",
+            "CI guideline",
+            <CiGuidelineField
+              value={ciGuideline}
+              error={errors["ci-guideline"]}
+              onChange={(value) => {
+                setCiGuideline(value);
+                clearFieldError("ci-guideline");
+              }}
+            />
+          )}
+
+          {section(
+            "tone",
+            "Tone of voice",
             <ToneOfVoiceSection
               tags={toneTags}
               notes={toneNotes}
@@ -370,86 +560,115 @@ export function DesignIntentForm({ projectId, mode, onSaved, backHref }: DesignI
                 clearFieldError("tone-notes");
               }}
             />
-          </form>
-        </div>
+          )}
+        </form>
+      </div>
 
-        <div className="h-fit w-full shrink-0 self-start lg:sticky lg:top-6 lg:w-80 xl:w-96">
-          <IntentChecklist
-            items={[
-              { done: "Project description", missing: "Project description" },
-              {
-                done:
-                  personas.length > 0
-                    ? `${personas.length} ${personas.length === 1 ? "persona" : "personas"}`
-                    : null,
-                missing: "Personas",
-              },
-              {
-                done: `${designSystem === "MUI" ? "Material UI" : "shadcn"} components`,
-                missing: "Design system components",
-              },
-              { done: accessibilityStandard || null, missing: "Accessibility standard" },
-              {
-                done: colors.primary
-                  ? moreColors > 0
-                    ? `Primary + ${moreColors} more ${moreColors === 1 ? "colour" : "colours"}`
-                    : "Primary colour"
-                  : null,
-                missing: "Brand colours",
-              },
-              { done: ciGuideline.trim() ? "CI guideline" : null, missing: "CI guideline" },
-              {
-                done: fontNames ? `Typography: ${fontNames}` : "Typography: design system font",
-                missing: "Typography",
-              },
-              { done: `Icon set: ${ICON_SET_NAMES[iconSet]}`, missing: "Icon set" },
-              {
-                done: toneTags.length > 0 || toneNotes.trim() ? "Tone of voice" : null,
-                missing: "Tone of voice",
-              },
-            ]}
+      <footer className="shrink-0 space-y-2 border-t border-border px-4 py-3">
+        <FormAlert message={serverError} />
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            asChild
+            className="h-8 cursor-pointer gap-2 rounded-[10px] border-border px-3 text-sm font-medium hover:bg-muted"
+          >
+            <Link href={backHref}>
+              <HugeIcon icon={ArrowLeft01Icon} size={16} />
+              <span>Back</span>
+            </Link>
+          </Button>
+
+          <Button
+            type="submit"
+            form="design-intent-form"
+            disabled={isSubmitting}
+            className="h-8 cursor-pointer gap-2 rounded-[10px] bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+          >
+            <span>
+              {isSubmitting ? "Saving..." : isEditMode ? "Save design intent" : "Finish setup"}
+            </span>
+            <HugeIcon icon={isEditMode ? Tick02Icon : ArrowRight01Icon} size={16} />
+          </Button>
+        </div>
+      </footer>
+    </section>
+  );
+
+  const previewSection = (
+    <IntentPreviewPane
+      html={preview?.html ?? null}
+      updating={previewUpdating}
+      failed={previewFailed}
+      focus={tileFocus}
+    />
+  );
+
+  return (
+    // Full height under the header; only the section list and the preview scroll.
+    <div className="flex h-full w-full min-w-0 flex-col overflow-hidden">
+      {isDesktop ? (
+        <ResizablePanelGroup
+          orientation="horizontal"
+          id="design-intent-split"
+          elementRef={splitRef}
+          groupRef={splitApi}
+          defaultLayout={splitLayout.defaultLayout}
+          onLayoutChanged={splitLayout.onLayoutChanged}
+          className="min-h-0 min-w-0 flex-1"
+        >
+          <ResizablePanel
+            id="config"
+            defaultSize={String(CONFIG_DEFAULT_PERCENT)}
+            minSize={CONFIG_MIN_PX}
+            maxSize="50"
+            className="min-w-0"
+          >
+            {configSection}
+          </ResizablePanel>
+          <ResizableHandle
+            withHandle
+            onDoubleClick={resetSplit}
+            title="Drag to resize. Double-click to reset."
           />
+          <ResizablePanel id="preview" minSize="50" className="min-w-0">
+            {previewSection}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            role="tablist"
+            aria-label="Design intent view"
+            className="flex shrink-0 gap-1 border-b border-border px-4 py-2"
+          >
+            {(["edit", "preview"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={narrowTab === tab}
+                onClick={() => setNarrowTab(tab)}
+                className={cn(
+                  "h-8 flex-1 cursor-pointer rounded-[10px] text-sm font-medium",
+                  narrowTab === tab ? "bg-primary-subtle text-primary-text" : "text-muted-foreground"
+                )}
+              >
+                {tab === "edit" ? "Edit" : "Preview"}
+              </button>
+            ))}
+          </div>
+          {/* Both stay mounted: typed input survives a switch, and the preview keeps its scroll. */}
+          <div className="relative min-h-0 min-w-0 flex-1">
+            <div className={cn("absolute inset-0", narrowTab !== "edit" && "invisible")}>
+              {configSection}
+            </div>
+            <div className={cn("absolute inset-0", narrowTab !== "preview" && "invisible")}>
+              {previewSection}
+            </div>
+          </div>
         </div>
-      </div>
-
-      <div className="flex items-center justify-between pt-4">
-        <Button
-          type="button"
-          variant="outline"
-          asChild
-          className="h-8 cursor-pointer gap-2 rounded-[10px] border-border px-3 text-sm font-medium hover:bg-muted"
-        >
-          <Link href={backHref}>
-            <HugeIcon icon={ArrowLeft01Icon} size={16} />
-            <span>Back</span>
-          </Link>
-        </Button>
-
-        <Button
-          type="submit"
-          form="design-intent-form"
-          disabled={isSubmitting}
-          className="h-8 cursor-pointer gap-2 rounded-[10px] bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
-        >
-          <span>
-            {isSubmitting
-              ? "Saving..."
-              : isEditMode
-                ? "Save design intent"
-                : "Next: preview design system"}
-          </span>
-          <HugeIcon icon={isEditMode ? Tick02Icon : ArrowRight01Icon} size={16} />
-        </Button>
-      </div>
+      )}
     </div>
   );
 }
-
-const ICON_SET_NAMES: Record<IconSetId, string> = {
-  LUCIDE: "Lucide",
-  MATERIAL_SYMBOLS: "Material Symbols",
-  HUGEICONS: "Hugeicons (free set)",
-  HEROICONS: "Heroicons",
-  TABLER: "Tabler",
-  PHOSPHOR: "Phosphor",
-};

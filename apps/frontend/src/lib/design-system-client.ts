@@ -53,15 +53,6 @@ export function listIconSets(): Promise<IconSetInfo[]> {
   });
 }
 
-/** The preview of the project's saved design intent. */
-export function getDesignSystemPreview(
-  projectId: string
-): Promise<DesignSystemPreviewResult> {
-  return apiFetch<DesignSystemPreviewResult>(
-    `/projects/${projectId}/design-intent/preview`
-  );
-}
-
 /** The preview of a design intent that is still being edited. Saves nothing. */
 export function previewDesignIntent(
   projectId: string,

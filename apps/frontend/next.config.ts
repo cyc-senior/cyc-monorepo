@@ -33,7 +33,7 @@ const nextConfig: NextConfig = {
       // Step 3 of the setup wizard used to be Team & roles.
       {
         source: "/projects/:projectId/setup/team",
-        destination: "/projects/:projectId/setup/preview",
+        destination: "/projects/:projectId/setup/intent",
         permanent: false,
       },
     ];

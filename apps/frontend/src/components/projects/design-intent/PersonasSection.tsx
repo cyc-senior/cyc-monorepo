@@ -145,11 +145,7 @@ export function PersonasSection({ projectId, personas, onChange }: PersonasSecti
   return (
     <>
             {/* Personas Card matching Figma Node 815:10132 / 815:10838 */}
-            <div className="rounded-[14px] border border-border bg-card p-6 shadow-xs space-y-4">
-              <h3 className="font-heading font-medium text-xl text-foreground">
-                Personas
-              </h3>
-
+            <div className="space-y-3">
               {personas.length === 0 ? (
                 <div>
                   <Button
@@ -164,7 +160,7 @@ export function PersonasSection({ projectId, personas, onChange }: PersonasSecti
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 @md:grid-cols-2 gap-2">
                     {personas.map((persona) => (
                       <div
                         key={persona.id}

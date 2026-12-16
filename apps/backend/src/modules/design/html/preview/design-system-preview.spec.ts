@@ -72,6 +72,29 @@ describe('buildDesignSystemPreview', () => {
     },
   )
 
+  it('marks each tile, so the editor can scroll to it', () => {
+    const { html } = buildDesignSystemPreview({
+      ...input,
+      project: { ...input.project, platforms: ['MOBILE'] },
+    })
+
+    expect(
+      [...html.matchAll(/<section [^>]*data-tile="([^"]+)"/g)].map((m) => m[1]),
+    ).toEqual([
+      'colors',
+      'type',
+      'sign-in',
+      'buttons',
+      'settings',
+      'notifications',
+      'stats',
+      'orders',
+      'dialog',
+      'icons',
+      'mobile',
+    ])
+  })
+
   it('shows the mobile frame only for projects that target mobile', () => {
     expect(buildDesignSystemPreview(input).html).not.toContain('class="phone"')
     expect(

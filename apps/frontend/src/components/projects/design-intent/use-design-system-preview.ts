@@ -20,7 +20,8 @@ export function useDesignSystemPreview(
   enabled: boolean
 ) {
   const [preview, setPreview] = React.useState<DesignSystemPreviewResult | null>(null);
-  const [failed, setFailed] = React.useState(false);
+  /** The draft the last finished request was for, and whether it failed. */
+  const [settled, setSettled] = React.useState<{ key: string; failed: boolean } | null>(null);
   // Compared by value: the caller builds a new object on every render.
   const key = JSON.stringify(draft);
 
@@ -35,10 +36,10 @@ export function useDesignSystemPreview(
       )
         .then((result) => {
           setPreview(result);
-          setFailed(false);
+          setSettled({ key, failed: false });
         })
         .catch(() => {
-          if (!controller.signal.aborted) setFailed(true);
+          if (!controller.signal.aborted) setSettled({ key, failed: true });
         });
     }, DEBOUNCE_MS);
     return () => {
@@ -47,5 +48,10 @@ export function useDesignSystemPreview(
     };
   }, [projectId, key, enabled]);
 
-  return { preview, failed };
+  const current = settled?.key === key;
+  return {
+    preview,
+    updating: !current,
+    failed: current && settled.failed,
+  };
 }

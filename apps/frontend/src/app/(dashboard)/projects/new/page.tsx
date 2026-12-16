@@ -137,17 +137,16 @@ export default function CreateProjectPage() {
       {/* Main Content Area (Figma Node 491:5322 - 11 · Create project (Hi-fi)) */}
       <main className="flex-1 w-full">
         <div className="w-full p-10 flex flex-col gap-8">
-          {/* 1. Step Progress Bar (3 segments of 96px, 4px height) */}
-          <div className="flex gap-1 items-start" aria-label="Step 1 of 3">
+          {/* 1. Step Progress Bar (2 segments of 96px, 4px height) */}
+          <div className="flex gap-1 items-start" aria-label="Step 1 of 2">
             <div className="bg-primary h-1 w-24 rounded-xs shrink-0" />
-            <div className="bg-border h-1 w-24 rounded-xs shrink-0" />
             <div className="bg-border h-1 w-24 rounded-xs shrink-0" />
           </div>
 
           {/* 2. Page Head */}
           <div className="flex flex-col gap-2 items-start w-full">
             <p className="font-semibold text-xs tracking-[0.96px] uppercase text-muted-foreground">
-              STEP 1 OF 3 - PROJECT
+              STEP 1 OF 2 - PROJECT
             </p>
             <h1 className="font-heading font-medium text-[36px] leading-[40px] tracking-[-0.72px] text-foreground">
               New project

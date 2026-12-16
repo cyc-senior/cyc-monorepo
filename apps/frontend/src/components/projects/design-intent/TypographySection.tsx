@@ -278,13 +278,10 @@ export function TypographySection({
   const stack = (family: string | null) => `'${family ?? kitFamily}', sans-serif`;
 
   return (
-    <div className="space-y-4 rounded-[14px] border border-border bg-card p-6 shadow-xs">
-      <div className="space-y-1">
-        <h3 className="font-heading text-xl font-medium text-foreground">Typography</h3>
-        <p className="text-sm text-muted-foreground">
-          Fonts from Google Fonts. Every design AI builds uses them.
-        </p>
-      </div>
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        Fonts from Google Fonts. Every design AI builds uses them.
+      </p>
 
       {loadFailed && (
         <p className="text-xs text-destructive">
@@ -292,7 +289,7 @@ export function TypographySection({
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
         <FontPicker
           id="heading-font"
           label="Heading font"
@@ -311,7 +308,7 @@ export function TypographySection({
         />
       </div>
 
-      <div className="space-y-3 rounded-[10px] border border-border bg-muted/20 p-4 text-foreground">
+      <div className="space-y-2 rounded-[10px] border border-border bg-muted/20 p-3 text-foreground">
         <p className="text-2xl font-bold leading-tight" style={{ fontFamily: stack(headingFont) }}>
           Book a study room in seconds
         </p>

@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common'
 
 import { PrismaService } from '../../prisma/prisma.service'
-import { DesignIntentService } from './design-intent.service'
 import {
   DesignSystemPreviewDto,
   PreviewDesignIntentDto,
@@ -9,27 +8,12 @@ import {
 import { buildDesignSystemPreview } from './html/preview/design-system-preview'
 import { defaultIconSet } from './html/ui-kits/brand'
 
-/** Renders the design system preview of a saved or a draft design intent. */
+/** Renders the design system preview of a design intent being edited. */
 @Injectable()
 export class DesignIntentPreviewService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly intents: DesignIntentService,
-  ) {}
-
-  /** @throws NotFoundException while the intent has not been defined. */
-  async saved(projectId: string): Promise<DesignSystemPreviewDto> {
-    return this.render(projectId, await this.intents.get(projectId))
-  }
+  constructor(private readonly prisma: PrismaService) {}
 
   async draft(
-    projectId: string,
-    dto: PreviewDesignIntentDto,
-  ): Promise<DesignSystemPreviewDto> {
-    return this.render(projectId, dto)
-  }
-
-  private async render(
     projectId: string,
     intent: PreviewDesignIntentDto,
   ): Promise<DesignSystemPreviewDto> {

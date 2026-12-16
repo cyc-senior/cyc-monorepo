@@ -42,12 +42,7 @@ export function ToneOfVoiceSection({
   };
 
   return (
-            <div className="rounded-[14px] border border-border bg-card p-6 shadow-xs space-y-4">
-              <h3 className="font-heading font-medium text-xl text-foreground">
-                Tone of voice
-              </h3>
-
-              <div className="space-y-4">
+            <div className="space-y-4">
                 {/* Tone Tags row */}
                 <div
                   id="tone-of-voice"
@@ -141,7 +136,6 @@ export function ToneOfVoiceSection({
                     className="rounded-[10px] border-border text-sm"
                   />
                 </FormField>
-              </div>
             </div>
   );
 }

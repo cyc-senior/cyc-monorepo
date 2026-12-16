@@ -238,6 +238,7 @@ body { padding: 24px 0 40px; }
 .icons figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 6px; border-radius: 12px; background: rgba(0,0,0,0.03); }
 .icons figure svg { width: 24px; height: 24px; }
 .icons figcaption { font-size: 0.625rem; opacity: 0.7; text-align: center; overflow-wrap: anywhere; }
+.tile [data-slot="dialog-footer"], .tile .MuiDialogActions-root { flex-wrap: wrap; }
 .phones { display: flex; gap: 16px; flex-wrap: wrap; }
 .phone { width: 320px; max-width: 100%; border: 6px solid #111; border-radius: 28px; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
 .phone-bar { padding: 14px 16px; border-bottom: 1px solid rgba(0,0,0,0.08); }
@@ -264,8 +265,9 @@ function swatches(tokens: ColorToken[]): string {
     .join('')}</div>`
 }
 
-function tile(title: string, body: string, width = ''): string {
-  return `<section class="tile${width ? ` ${width}` : ''}"><h2>${title}</h2>${body}</section>`
+/** One cell of the bento. `id` is its `data-tile`, which the editor scrolls to. */
+function tile(id: string, title: string, body: string, width = ''): string {
+  return `<section class="tile${width ? ` ${width}` : ''}" data-tile="${id}"><h2>${title}</h2>${body}</section>`
 }
 
 /**
@@ -367,6 +369,7 @@ export function buildDesignSystemPreview(
 
   const mobile = input.project.platforms.includes('MOBILE')
     ? tile(
+        'mobile',
         'Mobile',
         `<div class="phones">${ui.mobile(name, [
           { icon: i('home'), label: 'Home' },
@@ -389,16 +392,16 @@ export function buildDesignSystemPreview(
 <main data-layout="container">
 <div class="hero"><h1>${name}</h1><p>Design system preview for ${client}</p></div>
 <div class="bento">
-${tile('Colors', swatches(inUse), 'w8')}
-${tile('Typography', typography)}
-${tile('Sign in', signIn)}
-${tile('Buttons', buttons, 'w8')}
-${tile('Settings', settings)}
-${tile('Notifications', notifications)}
-${tile('Stats', stats)}
-${tile('Orders', orders, 'w8')}
-${tile('Dialog', dialog)}
-${tile(`Icons: ${escape(ICON_SETS[input.iconSet].label)}`, iconGrid, 'w12')}
+${tile('colors', 'Colors', swatches(inUse), 'w8')}
+${tile('type', 'Typography', typography)}
+${tile('sign-in', 'Sign in', signIn)}
+${tile('buttons', 'Buttons', buttons, 'w8')}
+${tile('settings', 'Settings', settings)}
+${tile('notifications', 'Notifications', notifications)}
+${tile('stats', 'Stats', stats)}
+${tile('orders', 'Orders', orders, 'w8')}
+${tile('dialog', 'Dialog', dialog)}
+${tile('icons', `Icons: ${escape(ICON_SETS[input.iconSet].label)}`, iconGrid, 'w12')}
 ${mobile}
 </div>
 </main>

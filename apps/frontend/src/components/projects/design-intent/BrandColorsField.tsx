@@ -105,63 +105,6 @@ export const COLOR_ROLES: ColorRole[] = [...BRAND_ROLES, ...STATUS_ROLES].map(
   (info) => info.role
 );
 
-/** White or near-black, for text in the usage examples until the preview answers. */
-function textOn(hex: string): string {
-  if (!HEX_PATTERN.test(hex)) return "#FFFFFF";
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#0A0A0A" : "#FFFFFF";
-}
-
-/** A tiny picture of where the colour ends up. */
-function UsageExample({ role, hex }: { role: ColorRole; hex: string }) {
-  const color = HEX_PATTERN.test(hex) ? hex : "#CBD5E1";
-  const filled = { backgroundColor: color, color: textOn(color) };
-  const chip = "rounded-full px-2 py-0.5 text-[11px] font-medium";
-  const button = "rounded-[8px] px-2.5 py-1 text-[11px] font-medium";
-
-  switch (role) {
-    case "primary":
-      return <span aria-hidden className={button} style={filled}>Save</span>;
-    case "secondary":
-      return <span aria-hidden className={button} style={filled}>Preview</span>;
-    case "accent":
-      return (
-        <span
-          aria-hidden
-          className={chip}
-          style={{
-            backgroundColor: `color-mix(in srgb, ${color} 15%, white)`,
-            color: `color-mix(in srgb, ${color} 45%, black)`,
-          }}
-        >
-          Popular
-        </span>
-      );
-    case "neutral":
-      return (
-        <span
-          aria-hidden
-          className="flex w-16 flex-col gap-1 rounded-[8px] border p-1.5"
-          style={{
-            borderColor: `color-mix(in srgb, ${color} 25%, white)`,
-            backgroundColor: `color-mix(in srgb, ${color} 7%, white)`,
-          }}
-        >
-          <span className="h-1 rounded-full" style={{ backgroundColor: `color-mix(in srgb, ${color} 30%, black)` }} />
-          <span className="h-1 w-2/3 rounded-full" style={{ backgroundColor: color }} />
-        </span>
-      );
-    case "success":
-      return <span aria-hidden className={chip} style={filled}>Paid</span>;
-    case "warning":
-      return <span aria-hidden className={chip} style={filled}>Pending</span>;
-    case "error":
-      return <span aria-hidden className={button} style={filled}>Delete</span>;
-    case "info":
-      return <span aria-hidden className={chip} style={filled}>New</span>;
-  }
-}
-
 /** A swatch that opens the colour picker, with a hex field next to it. */
 function SwatchInput({
   id,
@@ -177,13 +120,13 @@ function SwatchInput({
   onChange: (hex: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 items-center gap-1.5">
       <Popover>
         <PopoverTrigger asChild>
           <button
             type="button"
             aria-label={`Pick the ${name} colour`}
-            className="size-9 shrink-0 cursor-pointer rounded-[10px] border border-border shadow-2xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="size-8 shrink-0 cursor-pointer rounded-[9px] border border-border shadow-2xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             style={{ backgroundColor: HEX_PATTERN.test(value) ? value : "transparent" }}
           />
         </PopoverTrigger>
@@ -202,7 +145,7 @@ function SwatchInput({
         placeholder="#1A73E8"
         maxLength={7}
         spellCheck={false}
-        className="h-9 w-28 rounded-[10px] font-mono text-sm uppercase"
+        className="h-8 w-[5.75rem] rounded-[9px] px-2 font-mono text-xs uppercase"
       />
     </div>
   );
@@ -213,20 +156,18 @@ function Contrast({ token }: { token: ColorToken | undefined }) {
   const grade = token.aaa ? "AAA" : token.aa ? "AA" : "Low";
   return (
     <span
-      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-      title={`Text on this colour is ${token.foreground}, at ${token.contrast.toFixed(2)}:1.`}
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold tabular-nums",
+        token.aa
+          ? "border-[#497d00]/40 text-[#497d00]"
+          : "border-destructive/40 text-destructive"
+      )}
+      title={`Text on this colour is ${token.foreground}, at a contrast of ${token.contrast.toFixed(2)}:1.`}
     >
-      <span>Text contrast {token.contrast.toFixed(2)}:1</span>
-      <span
-        className={cn(
-          "rounded-full border px-1.5 py-px text-[10px] font-semibold",
-          token.aa
-            ? "border-[#497d00]/40 text-[#497d00]"
-            : "border-destructive/40 text-destructive"
-        )}
-      >
-        {grade}
-      </span>
+      <span className="sr-only">Text contrast</span>
+      {/* Rounded down, so 4.46 never reads as a passing 4.5. */}
+      <span>{(Math.floor(token.contrast * 10) / 10).toFixed(1)}</span>
+      <span>{grade}</span>
     </span>
   );
 }
@@ -250,9 +191,9 @@ function RoleSlot({
 
   if (value === null) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-[10px] border border-dashed border-border p-3">
+      <div className="flex items-center justify-between gap-3 rounded-[10px] border border-dashed border-border px-2.5 py-2">
         <div className="min-w-0 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">
+          <p className="text-[13px] font-medium text-foreground">
             {info.label}{" "}
             {required ? (
               <span className="text-destructive">*</span>
@@ -260,7 +201,7 @@ function RoleSlot({
               <span className="font-normal text-muted-foreground">(optional)</span>
             )}
           </p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-[11px] leading-4 text-muted-foreground">
             Used for: {info.usedFor}
             {required ? "" : " Left empty, the design system's own colour is used."}
           </p>
@@ -273,7 +214,7 @@ function RoleSlot({
           aria-label={`Add ${info.label.toLowerCase()} colour`}
           aria-describedby={error ? `${id}-error` : undefined}
           onClick={() => onChange(info.start)}
-          className="h-8 shrink-0 cursor-pointer gap-1 rounded-[10px] border-border px-2.5 text-sm font-medium hover:bg-muted"
+          className="h-8 shrink-0 cursor-pointer gap-1 rounded-[10px] border-border px-2.5 text-xs font-medium hover:bg-muted"
         >
           <HugeIcon icon={Add01Icon} size={16} />
           <span>Add</span>
@@ -285,18 +226,14 @@ function RoleSlot({
   return (
     <div
       className={cn(
-        "space-y-2 rounded-[10px] border p-3",
+        "space-y-1 rounded-[10px] border py-1.5 pl-2.5 pr-1.5",
         error ? "border-destructive" : "border-border"
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="min-w-[160px] flex-1 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">
-            {info.label} {required && <span className="text-destructive">*</span>}
-          </p>
-          <p className="text-xs text-muted-foreground">Used for: {info.usedFor}</p>
-        </div>
-        <UsageExample role={info.role} hex={value} />
+      <div className="flex items-center gap-1.5">
+        <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+          {info.label} {required && <span className="text-destructive">*</span>}
+        </p>
         <SwatchInput
           id={id}
           name={info.label.toLowerCase()}
@@ -304,6 +241,9 @@ function RoleSlot({
           error={error}
           onChange={onChange}
         />
+        <span className="flex w-[3.75rem] shrink-0 justify-center">
+          {HEX_PATTERN.test(value) && <Contrast token={token} />}
+        </span>
         <Button
           type="button"
           variant="ghost"
@@ -315,10 +255,8 @@ function RoleSlot({
           <HugeIcon icon={Cancel01Icon} size={14} />
         </Button>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {HEX_PATTERN.test(value) ? <Contrast token={token} /> : <span />}
-        <FieldError id={id} error={error} />
-      </div>
+      <p className="text-[11px] leading-4 text-muted-foreground">Used for: {info.usedFor}</p>
+      <FieldError id={id} error={error} />
     </div>
   );
 }
@@ -487,7 +425,7 @@ export function BrandColorsField({
                   value={extra.name}
                   maxLength={60}
                   onChange={(e) => updateExtra(index, { name: e.target.value })}
-                  className="h-9 min-w-[140px] flex-1 rounded-[10px] text-sm"
+                  className="h-8 min-w-[120px] flex-1 rounded-[9px] text-sm"
                 />
                 <SwatchInput
                   id={fieldId("hex")}

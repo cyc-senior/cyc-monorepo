@@ -23,15 +23,10 @@ export function IconSetSection({ value, error, onChange }: IconSetSectionProps) 
   }, []);
 
   return (
-    <div className="space-y-4 rounded-[14px] border border-border bg-card p-6 shadow-xs">
-      <div className="space-y-1">
-        <h3 id="icon-set-title" className="font-heading text-xl font-medium text-foreground">
-          Icon set
-        </h3>
-        <p className="text-sm text-muted-foreground">
-          Every icon in the designs comes from this set.
-        </p>
-      </div>
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        Every icon in the designs comes from this set.
+      </p>
 
       {loadFailed && (
         <p className="text-xs text-destructive">
@@ -41,8 +36,8 @@ export function IconSetSection({ value, error, onChange }: IconSetSectionProps) 
 
       <div
         role="radiogroup"
-        aria-labelledby="icon-set-title"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        aria-label="Icon set"
+        className="grid grid-cols-1 gap-2 @md:grid-cols-2"
       >
         {sets.map((set) => {
           const selected = set.id === value;
