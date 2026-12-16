@@ -19,6 +19,17 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   async redirects() {
     return [
+      // User stories are called Features now.
+      {
+        source: "/projects/:projectId/stories",
+        destination: "/projects/:projectId/features",
+        permanent: false,
+      },
+      {
+        source: "/projects/:projectId/stories/:path*",
+        destination: "/projects/:projectId/features/:path*",
+        permanent: false,
+      },
       // Step 3 of the setup wizard used to be Team & roles.
       {
         source: "/projects/:projectId/setup/team",

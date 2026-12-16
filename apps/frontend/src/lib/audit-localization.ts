@@ -13,7 +13,8 @@ export interface LocalizedAuditItem {
  * - ProjectMember.*
  * - DesignIntent.*
  * - UserPersona.*
- * - UserStory.*
+ * - UserStory.* (shown as features)
+ * - Scenario.*
  * - StoryGeneration.*
  * - DesignRound.*
  * - GenerationJob.*
@@ -106,25 +107,45 @@ export function localizeAuditLog(log: AuditLogItem): LocalizedAuditItem {
         iconType: "alert",
       };
 
-    // User Stories
+    // Features (user stories in the API) and their scenarios
     case "UserStory.create":
       return {
-        title: "User story created",
+        title: "Feature created",
         subtitle: nameOrTitle ? `"${nameOrTitle}"` : undefined,
-        badge: "US",
+        badge: "Feature",
         iconType: "tick",
       };
     case "UserStory.update":
       return {
-        title: "User story updated",
+        title: "Feature updated",
         subtitle: nameOrTitle ? `"${nameOrTitle}"` : undefined,
-        badge: "US",
+        badge: "Feature",
         iconType: "tick",
       };
     case "UserStory.delete":
       return {
-        title: "User story removed",
-        badge: "US",
+        title: "Feature removed",
+        badge: "Feature",
+        iconType: "alert",
+      };
+    case "Scenario.create":
+      return {
+        title: "Scenario added",
+        subtitle: nameOrTitle ? `"${nameOrTitle}"` : undefined,
+        badge: "Scenario",
+        iconType: "tick",
+      };
+    case "Scenario.update":
+      return {
+        title: "Scenario updated",
+        subtitle: nameOrTitle ? `"${nameOrTitle}"` : undefined,
+        badge: "Scenario",
+        iconType: "tick",
+      };
+    case "Scenario.delete":
+      return {
+        title: "Scenario removed",
+        badge: "Scenario",
         iconType: "alert",
       };
 
@@ -137,13 +158,13 @@ export function localizeAuditLog(log: AuditLogItem): LocalizedAuditItem {
       };
     case "StoryGeneration.start":
       return {
-        title: "AI is drafting user stories",
+        title: "AI is drafting features",
         badge: "AI",
         iconType: "ai",
       };
     case "StoryGeneration.complete":
       return {
-        title: "AI user story drafts ready",
+        title: "AI feature drafts ready",
         badge: "AI",
         iconType: "tick",
       };

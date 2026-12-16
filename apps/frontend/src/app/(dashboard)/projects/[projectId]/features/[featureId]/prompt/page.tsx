@@ -54,6 +54,8 @@ import {
 } from "@/lib/project-client";
 import { useDraftPrompt } from "@/components/generation/use-draft-prompt";
 import { useStoryBreadcrumbs } from "@/components/layout/use-story-breadcrumbs";
+import { GherkinSteps } from "@/components/projects/features/ScenarioCard";
+import { scenariosForPrompt } from "@/lib/scenario-steps";
 
 /** The prompt's fields (their control ids), in page order. */
 const FIELD_ORDER = [
@@ -85,7 +87,7 @@ function ReviewStructuredPromptContent() {
   const router = useRouter();
 
   const projectId = params.projectId as string;
-  const storyId = params.storyId as string;
+  const storyId = params.featureId as string;
   useStoryBreadcrumbs(projectId, storyId, "Review prompt");
 
 
@@ -306,8 +308,10 @@ function ReviewStructuredPromptContent() {
         ? `${selectedPersona.name}${selectedPersona.age ? `, ${selectedPersona.age}` : ""}. ${selectedPersona.shortDescription || ""}`
         : "Target end user.";
 
+      const brief = `Goal: ${goalText}. User: ${personaSummary}. Problem: ${problemText}. Constraints: ${mustUseText}. Variant A: ${designAName} (${designADesc}). Variant B: ${designBName} (${designBDesc}). Evaluation: ${comparisonQuestion}.`;
       await startGenerationJob(projectId, roundId, {
-        prompt: `Goal: ${goalText}. User: ${personaSummary}. Problem: ${problemText}. Constraints: ${mustUseText}. Variant A: ${designAName} (${designADesc}). Variant B: ${designBName} (${designBDesc}). Evaluation: ${comparisonQuestion}.`,
+        // The API takes 4,000 characters; long scenarios are named only (the server reads their steps).
+        prompt: brief + scenariosForPrompt(story?.scenarios ?? [], 4000 - brief.length),
         storyIds: [storyId],
         personaIds: selectedPersonaId ? [selectedPersonaId] : personasByPriority.slice(0, 5).map((p) => p.id),
         synthesizePersona: Boolean(!selectedPersonaId && personas.length === 0),
@@ -332,9 +336,9 @@ function ReviewStructuredPromptContent() {
   if (!storyId) {
     return (
       <div className="w-full max-w-7xl mx-auto px-6 sm:px-10 py-12 text-center">
-        <p className="text-muted-foreground">No user story specified.</p>
+        <p className="text-muted-foreground">No feature specified.</p>
         <Button asChild className="mt-4">
-          <Link href={`/projects/${projectId}/stories/new`}>Create user story</Link>
+          <Link href={`/projects/${projectId}/features/new`}>Create feature</Link>
         </Button>
       </div>
     );
@@ -356,7 +360,7 @@ function ReviewStructuredPromptContent() {
           Review the structured prompt
         </h1>
         <p className="text-base text-muted-foreground leading-relaxed">
-          AI drafted this from your user story and design intent. Nothing is generated until you approve it.
+          AI drafted this from your feature, its scenarios and your design intent. Nothing is generated until you approve it.
         </p>
         <div>
           <span className="inline-block rounded-[10px] bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground">
@@ -586,6 +590,39 @@ function ReviewStructuredPromptContent() {
             {!isLoading && <FieldError id="prompt-must-use" error={errors["prompt-must-use"]} />}
           </div>
 
+          {/* Acceptance scenarios, read-only here */}
+          {story && (
+            <div className="rounded-[14px] border border-border bg-card p-6 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-heading font-medium text-foreground">
+                  Scenarios
+                </h2>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  asChild
+                  className="h-7 px-2 text-xs font-medium text-foreground hover:bg-muted rounded-[8px] cursor-pointer"
+                >
+                  <Link href={`/projects/${projectId}/features/${storyId}`}>Edit scenarios</Link>
+                </Button>
+              </div>
+              {story.scenarios?.length ? (
+                <ul className="space-y-3">
+                  {story.scenarios.map((scenario) => (
+                    <li key={scenario.id} className="rounded-[10px] border border-border p-3 space-y-2">
+                      <p className="text-sm font-medium text-foreground">{scenario.name}</p>
+                      <GherkinSteps steps={scenario.steps} />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This feature has no scenarios yet. AI designs better when it knows how you will check the result.
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Card 5: How A and B differ */}
           <div className="rounded-[14px] border border-border bg-card p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between">
@@ -799,16 +836,25 @@ function ReviewStructuredPromptContent() {
               <div className="flex items-center gap-2.5">
                 <HugeIcon icon={Tick02Icon} size={18} className="text-[#497d00] shrink-0" />
                 <span className="text-sm font-medium text-foreground">
-                  {story?.storyKey || "US1"} user story
+                  {story?.storyKey || "F1"} feature
                 </span>
               </div>
 
               <div className="flex items-center gap-2.5">
                 <HugeIcon icon={Tick02Icon} size={18} className="text-[#497d00] shrink-0" />
                 <span className="text-sm font-medium text-foreground">
-                  Problem statement and success measure
+                  Problem statement
                 </span>
               </div>
+
+              {Boolean(story?.scenarios?.length) && (
+                <div className="flex items-center gap-2.5">
+                  <HugeIcon icon={Tick02Icon} size={18} className="text-[#497d00] shrink-0" />
+                  <span className="text-sm font-medium text-foreground">
+                    {story?.scenarios?.length} acceptance {story?.scenarios?.length === 1 ? "scenario" : "scenarios"}
+                  </span>
+                </div>
+              )}
 
               <div className="flex items-center gap-2.5">
                 <HugeIcon icon={Tick02Icon} size={18} className="text-[#497d00] shrink-0" />
@@ -846,7 +892,7 @@ function ReviewStructuredPromptContent() {
           asChild
           className="rounded-[10px] h-8 px-3 font-medium text-sm text-foreground hover:bg-muted cursor-pointer"
         >
-          <Link href={`/projects/${projectId}/stories/${storyId}`}>
+          <Link href={`/projects/${projectId}/features/${storyId}`}>
             <HugeIcon icon={ArrowLeft01Icon} size={16} />
             <span>Back</span>
           </Link>

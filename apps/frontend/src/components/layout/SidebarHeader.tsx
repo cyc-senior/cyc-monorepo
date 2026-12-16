@@ -85,20 +85,19 @@ export function SidebarHeader({ onToggleSidebar }: SidebarHeaderProps) {
       ];
       const page = pages.find(([path]) => subpath.startsWith(path));
       if (page) return [projectCrumb, { label: page[1] }];
-      if (subpath.startsWith("/stories/new")) {
-        // Screen 15: New user story
+      if (subpath.startsWith("/features/new")) {
         return [
           projectCrumb,
-          { label: "User stories", href: `/projects/${projectId}/stories` },
-          { label: "New user story" },
+          { label: "Features", href: `/projects/${projectId}/features` },
+          { label: "New feature" },
         ];
       }
-      if (subpath === "/stories") {
-        return [projectCrumb, { label: "User stories" }];
+      if (subpath === "/features") {
+        return [projectCrumb, { label: "Features" }];
       }
-      if (subpath.startsWith("/stories/")) {
-        // A story's pages set "US3 › …" once the story loads.
-        return [projectCrumb, { label: "User stories", href: `/projects/${projectId}/stories` }];
+      if (subpath.startsWith("/features/")) {
+        // A feature's pages set "F3 › …" once the feature loads.
+        return [projectCrumb, { label: "Features", href: `/projects/${projectId}/features` }];
       }
 
       // Design-cycle pages set their own trail; never guess a page name.

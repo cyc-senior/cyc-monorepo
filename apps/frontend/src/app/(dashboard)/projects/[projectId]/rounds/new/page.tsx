@@ -5,7 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 /**
  * Old Review prompt links (`/rounds/new?storyId=…`) now live at
- * `/stories/{storyId}/prompt`.
+ * `/features/{storyId}/prompt`.
  */
 function LegacyReviewPromptRedirect() {
   const params = useParams();
@@ -16,8 +16,8 @@ function LegacyReviewPromptRedirect() {
   React.useEffect(() => {
     router.replace(
       storyId
-        ? `/projects/${projectId}/stories/${storyId}/prompt`
-        : `/projects/${projectId}/stories`
+        ? `/projects/${projectId}/features/${storyId}/prompt`
+        : `/projects/${projectId}/features`
     );
   }, [storyId, projectId, router]);
 

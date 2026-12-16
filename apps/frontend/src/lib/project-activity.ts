@@ -54,7 +54,7 @@ export function getActivityButton(log: AuditLogItem, projectId: string): Activit
         const job = await getGenerationJob(projectId, jobId);
         if (job.status === "CANCELLED") {
           const storyId = job.inputSnapshot?.stories?.[0]?.id;
-          return storyId ? `/projects/${projectId}/stories/${storyId}/prompt` : `/projects/${projectId}`;
+          return storyId ? `/projects/${projectId}/features/${storyId}/prompt` : `/projects/${projectId}`;
         }
         return refine(job.roundId);
       },
@@ -73,11 +73,11 @@ export function getActivityButton(log: AuditLogItem, projectId: string): Activit
   ) {
     return {
       label: "View",
-      href: `/projects/${projectId}/stories/${log.changes.storyId}/prompt`,
+      href: `/projects/${projectId}/features/${log.changes.storyId}/prompt`,
     };
   }
   if (log.entityType === "StoryGeneration") {
-    return { label: "View", href: `/projects/${projectId}/stories` };
+    return { label: "View", href: `/projects/${projectId}/features` };
   }
   if (log.entityType === "FeedbackAnalysis") {
     return { label: "View", href: `/projects/${projectId}/sessions` };
@@ -88,10 +88,10 @@ export function getActivityButton(log: AuditLogItem, projectId: string): Activit
       href: `/projects/${projectId}/sessions`,
     };
   }
-  if (log.entityType === "UserStory") {
+  if (log.entityType === "UserStory" || log.entityType === "Scenario") {
     return {
       label: "View",
-      href: `/projects/${projectId}/stories`,
+      href: `/projects/${projectId}/features`,
     };
   }
   if (log.entityType === "TestSession") {

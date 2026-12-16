@@ -54,7 +54,7 @@ function StepIcon({ state }: { state: CycleStep["state"] }) {
   );
 }
 
-/** One story's design cycle: "US1 title", then its steps. */
+/** One feature's design cycle: "F1 title", then its steps. */
 function StoryCycle({
   projectId,
   story,
@@ -116,8 +116,8 @@ function StoryCycle({
 
 /**
  * Sidebar "Recent projects": the workspace's latest projects, with the open
- * project expanded into its pages and each user story's design cycle
- * (User story → Review prompt → Refine UI → Test setup).
+ * project expanded into its pages and each feature's design cycle
+ * (Feature → Scenarios → Review prompt → Refine UI → Test setup).
  */
 export function ProjectsNav() {
   const pathname = usePathname();
@@ -211,8 +211,8 @@ export function ProjectsNav() {
           .slice(0, MAX_STORIES)
           .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
         // The story being worked on: from the route, else the newest one.
-        // /projects/{p}/stories/{storyId}(/prompt): the story in the path.
-        const routeStoryId = pathname.match(/\/stories\/([0-9a-f-]{36})(?:\/|$)/)?.[1] ?? null;
+        // /projects/{p}/features/{id}(/edit|/prompt): the feature in the path.
+        const routeStoryId = pathname.match(/\/features\/([0-9a-f-]{36})(?:\/|$)/)?.[1] ?? null;
         const currentStory =
           list.find((s) => s.id === routeStoryId) ??
           list.find((s) => s.designCycle && pathname.includes(`/rounds/${s.designCycle.roundId}/`)) ??
@@ -221,7 +221,7 @@ export function ProjectsNav() {
           if (!here || !step.href) return false;
           const [path, query] = step.href.split("?");
           if (step.key === "refine") return pathname.startsWith(path.replace(/\/(refine|generate)$/, ""));
-          if (step.key === "prompt") return pathname === path;
+          if (step.key !== "test") return pathname === path;
           return pathname === path && Boolean(query) && tab === new URLSearchParams(query).get("tab");
         };
 
@@ -254,10 +254,10 @@ export function ProjectsNav() {
                     <span className="truncate">Overview</span>
                   </Link>
                   <Link
-                    href={`${base}/stories`}
-                    className={itemClass(here && (pathname === `${base}/stories` || pathname === `${base}/stories/new`))}
+                    href={`${base}/features`}
+                    className={itemClass(here && (pathname === `${base}/features` || pathname === `${base}/features/new`))}
                   >
-                    <span className="truncate">User stories</span>
+                    <span className="truncate">Features</span>
                   </Link>
                   {list.length > 0 && (
                     <div className="ml-2.5 flex w-[calc(100%-0.625rem)] flex-col gap-0.5 border-l border-border pb-1 pl-2.5 pt-0.5">

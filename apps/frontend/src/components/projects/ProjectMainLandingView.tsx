@@ -175,9 +175,9 @@ export function ProjectMainLandingView({
             asChild
             className="rounded-[10px] h-8 px-3.5 bg-[#9ae600] text-[#35530e] hover:bg-[#8ee000] font-medium text-sm transition-colors cursor-pointer"
           >
-            <Link href={`/projects/${projectId}/stories/new`}>
+            <Link href={`/projects/${projectId}/features/new`}>
               <HugeIcon icon={Add01Icon} size={16} />
-              <span>New user story</span>
+              <span>New feature</span>
             </Link>
           </Button>
         </div>
@@ -196,7 +196,7 @@ export function ProjectMainLandingView({
             </TabsTrigger>
 
             <TabsTrigger value="stories">
-              <span>User stories</span>
+              <span>Features</span>
               <span className="rounded-full bg-muted text-muted-foreground px-2 py-0.5 text-xs font-normal">
                 {stories.length}
               </span>
@@ -265,19 +265,19 @@ export function ProjectMainLandingView({
               </div>
 
               <h2 className="text-2xl sm:text-3xl font-heading font-medium tracking-tight text-white">
-                No user stories yet
+                No features yet
               </h2>
 
               <p className="text-base text-slate-200 mt-2 max-w-xl mx-auto leading-relaxed">
-                Add a user story to start. AI builds an A and a B, testers try both, and you get a report.
+                Add a feature to start. AI builds an A and a B, testers try both, and you get a report.
               </p>
 
               <Link
-                href={`/projects/${projectId}/stories/new`}
+                href={`/projects/${projectId}/features/new`}
                 className="mt-6 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#9ae600] text-[#35530e] font-medium text-sm hover:bg-[#8ee000] active:scale-[0.98] transition-all shadow-xs cursor-pointer"
               >
                 <HugeIcon icon={Add01Icon} size={16} />
-                <span>New user story</span>
+                <span>New feature</span>
               </Link>
             </div>
           ) : (
@@ -287,7 +287,7 @@ export function ProjectMainLandingView({
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xl font-heading font-medium text-foreground">
-                    User stories
+                    Features
                   </h2>
                   <Button
                     variant="ghost"
@@ -490,15 +490,15 @@ export function ProjectMainLandingView({
         <TabsContent value="stories" className="mt-0 outline-hidden">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              {/* "New user story" lives in the page header, above the tabs. */}
+              {/* "New feature" lives in the page header, above the tabs. */}
               <h2 className="text-xl font-heading font-medium text-foreground">
-                All User Stories ({stories.length})
+                All features ({stories.length})
               </h2>
             </div>
 
             {stories.length === 0 ? (
               <div className="rounded-[14px] border border-border bg-card p-12 text-center text-muted-foreground">
-                <p className="text-sm">No user stories created yet.</p>
+                <p className="text-sm">No features created yet.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -778,7 +778,7 @@ export function ProjectMainLandingView({
                       {Boolean(changesBody.title || subtitle) ? (
                         <div className="p-3.5 rounded-xl bg-muted/30 border border-border/40">
                           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider block mb-1">
-                            User Story
+                            Feature
                           </span>
                           <p className="text-sm font-medium text-foreground">
                             {String(changesBody.title || subtitle)}

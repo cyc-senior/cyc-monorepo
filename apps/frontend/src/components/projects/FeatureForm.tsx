@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useStoryBreadcrumbs } from "@/components/layout/use-story-breadcrumbs";
+import { parseFeatureDescription } from "@/lib/design-cycle";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,25 +35,22 @@ import {
   DesignIntentDetail,
 } from "@/lib/project-client";
 
-interface UserStoryFormProps {
+interface FeatureFormProps {
   projectId: string;
-  /** The story being edited (`/stories/{storyId}`), or null for a new one. */
-  storyId: string | null;
+  /** The feature being edited, or null for a new one. */
+  featureId: string | null;
 }
 
 /** Fields that can show an error (their control ids), in page order. */
 const FIELD_ORDER = [
-  "story-role",
-  "story-want",
-  "story-benefit",
+  "feature-name",
   "problem-statement",
-  "success-metric",
   "story-persona",
   "story-screens",
   "devices",
 ] as const;
 
-type StoryField = (typeof FIELD_ORDER)[number];
+type FeatureField = (typeof FIELD_ORDER)[number];
 
 const DEVICE_OPTIONS = [
   { value: "DESKTOP", label: "Desktop" },
@@ -60,32 +58,30 @@ const DEVICE_OPTIONS = [
 ];
 
 /**
- * API property → the field that shows its error. `title` and `description` are
- * composed from several fields, so their errors go to the alert.
+ * API property → the field that shows its error. `description` is composed
+ * from several fields, so its errors go to the alert.
  */
 const SERVER_FIELDS = {
+  title: "feature-name",
   problemStatement: "problem-statement",
-  acceptanceCriteria: "success-metric",
   personaIds: "story-persona",
-} as const satisfies Record<string, StoryField>;
+} as const satisfies Record<string, FeatureField>;
 
 /**
- * Write or edit a user story and its Scope (personas, screens, devices).
- * Used by `/stories/new` and `/stories/{storyId}`; "Next" opens the story's
- * Review prompt at `/stories/{storyId}/prompt`.
+ * Describe or edit a feature and its scope (personas, screens, devices).
+ * Saving opens the feature's page, where its scenarios are written.
  */
-export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStoryFormProps) {
+export function FeatureForm({ projectId, featureId: existingStoryId }: FeatureFormProps) {
   const router = useRouter();
   useStoryBreadcrumbs(projectId, existingStoryId, "story");
 
-  // Story formula: As a... I want to... So that...
+  const [name, setName] = React.useState("");
+  // Optional narrative: As a... I want to... So that...
   const [role, setRole] = React.useState("");
   const [want, setWant] = React.useState("");
   const [benefit, setBenefit] = React.useState("");
 
-  // Problem & success measure
   const [problemStatement, setProblemStatement] = React.useState("");
-  const [successMetric, setSuccessMetric] = React.useState("");
 
   // Personas & Devices & Screen Scope
   const [personas, setPersonas] = React.useState<PersonaItem[]>([]);
@@ -104,7 +100,7 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const { errors, setErrors, clearFieldError, focusFirstError } =
-    useFieldErrors<StoryField>();
+    useFieldErrors<FeatureField>();
 
   React.useEffect(() => {
     async function loadData() {
@@ -127,57 +123,18 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
         }
 
         if (existingStory) {
-          if (existingStory.problemStatement) {
-            setProblemStatement(existingStory.problemStatement);
-          }
-          if (existingStory.acceptanceCriteria) {
-            setSuccessMetric(existingStory.acceptanceCriteria);
-          }
-
-          // Parse formula: "As a {role}, I want to {want}, so that {benefit}"
-          const formulaMatch = existingStory.title.match(
+          setName(existingStory.title);
+          setProblemStatement(existingStory.problemStatement ?? "");
+          const details = parseFeatureDescription(existingStory.description);
+          // Stories from before features kept the narrative in their title.
+          const formula = existingStory.title.match(
             /^As a (.*?),\s*I want to (.*?),\s*so that (.*)$/i
           );
-          if (formulaMatch) {
-            setRole(formulaMatch[1].trim());
-            setWant(formulaMatch[2].trim());
-            setBenefit(formulaMatch[3].trim());
-          } else {
-            setWant(existingStory.title);
-          }
-
-          // Parse description lines for Scope: Devices, Screens (personas are links)
-          if (existingStory.description) {
-            const lines = existingStory.description.split("\n");
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (trimmed.startsWith("Role:") && !formulaMatch) {
-                setRole(trimmed.replace(/^Role:\s*/, "").trim());
-              } else if (trimmed.startsWith("Goal:") && !formulaMatch) {
-                setWant(trimmed.replace(/^Goal:\s*/, "").trim());
-              } else if (trimmed.startsWith("Benefit:") && !formulaMatch) {
-                setBenefit(trimmed.replace(/^Benefit:\s*/, "").trim());
-              } else if (trimmed.startsWith("Devices:")) {
-                const devs = trimmed
-                  .replace(/^Devices:\s*/, "")
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean);
-                if (devs.length > 0) {
-                  setDevices(devs);
-                }
-              } else if (trimmed.startsWith("Screens:")) {
-                const scrs = trimmed
-                  .replace(/^Screens:\s*/, "")
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean);
-                if (scrs.length > 0) {
-                  setScreensList(scrs);
-                }
-              }
-            }
-          }
+          setRole(details.role || formula?.[1].trim() || "");
+          setWant(details.want || formula?.[2].trim() || "");
+          setBenefit(details.benefit || formula?.[3].trim() || "");
+          if (details.devices.length > 0) setDevices(details.devices);
+          if (details.screens.length > 0) setScreensList(details.screens);
         }
       } catch {
         // Ignored
@@ -197,10 +154,9 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const invalid: FieldErrors<StoryField> = {};
-    if (!role.trim()) invalid["story-role"] = "Enter who the user is.";
-    if (!want.trim()) invalid["story-want"] = "Enter what they want to do.";
-    if (!benefit.trim()) invalid["story-benefit"] = "Enter why they want it.";
+    if (isSubmitting) return;
+    const invalid: FieldErrors<FeatureField> = {};
+    if (!name.trim()) invalid["feature-name"] = "Give the feature a name.";
     if (!problemStatement.trim()) {
       invalid["problem-statement"] = "Describe the problem.";
     }
@@ -234,41 +190,34 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
     setIsSubmitting(true);
 
     try {
-      const storyTitle = `As a ${role.trim()}, I want to ${want.trim()}, so that ${benefit.trim()}`;
       const descriptionParts = [
-        `Role: ${role.trim()}`,
-        `Goal: ${want.trim()}`,
-        `Benefit: ${benefit.trim()}`,
-        devices.length > 0 ? `Devices: ${devices.join(", ")}` : "",
+        role.trim() && `Role: ${role.trim()}`,
+        want.trim() && `Goal: ${want.trim()}`,
+        benefit.trim() && `Benefit: ${benefit.trim()}`,
+        `Devices: ${devices.join(", ")}`,
         `Screens: ${screens.join(", ")}`,
       ].filter(Boolean).join("\n");
 
-      const storyPayload = {
-        title: storyTitle.length > 200 ? storyTitle.slice(0, 197) + "..." : storyTitle,
+      const payload = {
+        title: name.trim(),
         description: descriptionParts,
         problemStatement: problemStatement.trim(),
-        acceptanceCriteria: successMetric.trim() || undefined,
         // Stored as real links, not in the description (which the LLM reads).
         personaIds,
       };
 
-      const storyId = existingStoryId
-        ? (await updateUserStory(projectId, existingStoryId, storyPayload)).id
-        : (await createUserStory(projectId, storyPayload)).id;
-
-      // A new story's history entry becomes its edit page, so Back from the
-      // Review prompt edits this story instead of creating a duplicate.
-      // (Rewrites the entry only; Next.js keeps native history calls in sync.)
-      if (!existingStoryId && typeof window !== "undefined") {
-        window.history.replaceState(null, "", `/projects/${projectId}/stories/${storyId}`);
+      if (existingStoryId) {
+        const saved = await updateUserStory(projectId, existingStoryId, payload);
+        router.push(`/projects/${projectId}/features/${saved.id}`);
+      } else {
+        // Replaces the form in history, so Back from the scenarios can't create a duplicate.
+        const created = await createUserStory(projectId, payload);
+        router.replace(`/projects/${projectId}/features/${created.id}`);
       }
-
-      // Proceed to Screen 16: Review structured prompt
-      router.push(`/projects/${projectId}/stories/${storyId}/prompt`);
     } catch (err: unknown) {
-      const server = serverFieldErrors<StoryField>(err, SERVER_FIELDS, {
-        fallback: "Couldn't save the story.",
-        labels: { acceptanceCriteria: "Success measure", personaIds: "Persona" },
+      const server = serverFieldErrors<FeatureField>(err, SERVER_FIELDS, {
+        fallback: "Couldn't save the feature.",
+        labels: { title: "Feature name", personaIds: "Persona" },
       });
       setErrors(server.fieldErrors);
       setFormError(server.formError);
@@ -295,10 +244,10 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
       {/* Page Header matching Figma Node 815:14269 */}
       <div className="space-y-1.5">
         <h1 className="text-3xl sm:text-4xl font-heading font-medium tracking-tight text-foreground">
-          User story & problem statement
+          {existingStoryId ? "Edit feature" : "New feature"}
         </h1>
         <p className="text-base text-muted-foreground leading-relaxed">
-          One user story is one design cycle. AI turns this into a structured prompt you review next.
+          One feature is one design cycle. Describe it here, then write the scenarios that show it works.
         </p>
       </div>
 
@@ -308,76 +257,61 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
         <div className="flex flex-col lg:flex-row gap-8 items-start">
           {/* Left Column matching Figma Node 815:14274 */}
           <div className="flex-1 space-y-6 w-full">
-            {/* Card 1: User story matching Figma Node 815:14275 */}
             <div className="rounded-[14px] border border-border bg-card p-6 shadow-xs space-y-4">
               <h2 className="text-xl font-heading font-medium text-foreground">
-                User story
+                Feature
               </h2>
 
-              <div className="space-y-4">
-                <FormField
-                  id="story-role"
-                  label="As a…"
-                  required
-                  error={errors["story-role"]}
-                  className="space-y-2"
-                  labelClassName="text-sm font-medium text-foreground"
-                >
-                  <Input
-                    {...fieldControlProps("story-role", errors["story-role"])}
-                    aria-required
-                    placeholder="student planning a group study session"
-                    value={role}
-                    onChange={(e) => {
-                      setRole(e.target.value);
-                      clearFieldError("story-role");
-                    }}
-                    className="rounded-[10px]"
-                  />
-                </FormField>
+              <FormField
+                id="feature-name"
+                label="Feature name"
+                required
+                error={errors["feature-name"]}
+                className="space-y-2"
+                labelClassName="text-sm font-medium text-foreground"
+              >
+                <Input
+                  {...fieldControlProps("feature-name", errors["feature-name"])}
+                  aria-required
+                  placeholder="Book a study room"
+                  maxLength={200}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFieldError("feature-name");
+                  }}
+                  className="rounded-[10px]"
+                />
+              </FormField>
 
-                <FormField
-                  id="story-want"
-                  label="I want to…"
-                  required
-                  error={errors["story-want"]}
-                  className="space-y-2"
-                  labelClassName="text-sm font-medium text-foreground"
-                >
-                  <Input
-                    {...fieldControlProps("story-want", errors["story-want"])}
-                    aria-required
-                    placeholder="see which rooms are free at the time I need"
-                    value={want}
-                    onChange={(e) => {
-                      setWant(e.target.value);
-                      clearFieldError("story-want");
-                    }}
-                    className="rounded-[10px]"
-                  />
-                </FormField>
-
-                <FormField
-                  id="story-benefit"
-                  label="So that…"
-                  required
-                  error={errors["story-benefit"]}
-                  className="space-y-2"
-                  labelClassName="text-sm font-medium text-foreground"
-                >
-                  <Input
-                    {...fieldControlProps("story-benefit", errors["story-benefit"])}
-                    aria-required
-                    placeholder="I can book one without checking every room"
-                    value={benefit}
-                    onChange={(e) => {
-                      setBenefit(e.target.value);
-                      clearFieldError("story-benefit");
-                    }}
-                    className="rounded-[10px]"
-                  />
-                </FormField>
-              </div>
+              <fieldset className="space-y-4">
+                <legend className="text-sm text-muted-foreground">
+                  Who it is for, in one sentence (optional)
+                </legend>
+                {(
+                  [
+                    ["story-role", "As a…", "student planning a group study session", role, setRole],
+                    ["story-want", "I want to…", "see which rooms are free at the time I need", want, setWant],
+                    ["story-benefit", "So that…", "I can book one without checking every room", benefit, setBenefit],
+                  ] as const
+                ).map(([id, label, placeholder, value, setValue]) => (
+                  <FormField
+                    key={id}
+                    id={id}
+                    label={label}
+                    className="space-y-2"
+                    labelClassName="text-sm font-medium text-foreground"
+                  >
+                    <Input
+                      {...fieldControlProps(id, undefined)}
+                      placeholder={placeholder}
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                      className="rounded-[10px]"
+                    />
+                  </FormField>
+                ))}
+              </fieldset>
             </div>
 
             {/* Card 2: Problem matching Figma Node 815:14276 */}
@@ -409,24 +343,6 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
                   />
                 </FormField>
 
-                <FormField
-                  id="success-metric"
-                  label="Success measure"
-                  error={errors["success-metric"]}
-                  className="space-y-2"
-                  labelClassName="text-sm font-medium text-foreground"
-                >
-                  <Input
-                    {...fieldControlProps("success-metric", errors["success-metric"])}
-                    placeholder="Book a room for a set time in under 60 seconds without help"
-                    value={successMetric}
-                    onChange={(e) => {
-                      setSuccessMetric(e.target.value);
-                      clearFieldError("success-metric");
-                    }}
-                    className="rounded-[10px]"
-                  />
-                </FormField>
               </div>
             </div>
 
@@ -669,7 +585,13 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
             asChild
             className="rounded-[10px] h-8 px-3 font-medium text-sm text-foreground hover:bg-muted cursor-pointer"
           >
-            <Link href={`/projects/${projectId}/stories`}>
+            <Link
+              href={
+                existingStoryId
+                  ? `/projects/${projectId}/features/${existingStoryId}`
+                  : `/projects/${projectId}/features`
+              }
+            >
               <HugeIcon icon={ArrowLeft01Icon} size={16} />
               <span>Back</span>
             </Link>
@@ -680,7 +602,9 @@ export function UserStoryForm({ projectId, storyId: existingStoryId }: UserStory
             disabled={isSubmitting}
             className="gap-2 rounded-[10px] h-8 px-4 font-medium text-sm bg-[#9ae600] text-[#35530e] hover:bg-[#8ee000] cursor-pointer shadow-2xs"
           >
-            <span>{isSubmitting ? "Drafting..." : "Draft structured prompt"}</span>
+            <span>
+              {isSubmitting ? "Saving..." : existingStoryId ? "Save feature" : "Save and add scenarios"}
+            </span>
             <HugeIcon icon={ArrowRight01Icon} size={16} />
           </Button>
         </div>

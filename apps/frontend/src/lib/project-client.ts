@@ -1,4 +1,5 @@
 import { apiFetch, apiFetchWithCache, CACHE_MINUTES } from "./api-client";
+import type { ScenarioStep } from "./scenario-steps";
 
 /** Read options for cached GETs. */
 export interface ReadOptions {
@@ -177,8 +178,29 @@ export interface UserStoryItem {
   personaIds?: string[];
   screenScope?: string[];
   devices?: string[];
+  /** The feature's Gherkin acceptance scenarios, in order. */
+  scenarios?: ScenarioItem[];
   /** Where the story's design cycle stands; null before its prompt is approved. */
   designCycle?: StoryDesignCycle | null;
+}
+
+/** What the UI calls a Feature. The API and database keep the name user story. */
+export type FeatureItem = UserStoryItem;
+
+/** One Gherkin acceptance scenario of a feature. */
+export interface ScenarioItem {
+  id: string;
+  storyId: string;
+  name: string;
+  position: number;
+  steps: ScenarioStep[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ScenarioPayload {
+  name: string;
+  steps: ScenarioStep[];
 }
 
 export interface StoryDesignCycle {
@@ -413,6 +435,58 @@ export async function updateUserStory(
   return apiFetch<UserStoryItem>(`/projects/${projectId}/user-stories/${storyId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+}
+
+/** Features and their scenarios */
+export function getFeature(projectId: string, featureId: string): Promise<FeatureItem> {
+  return getUserStoryById(projectId, featureId);
+}
+
+const scenariosPath = (projectId: string, featureId: string) =>
+  `/projects/${projectId}/user-stories/${featureId}/scenarios`;
+
+export async function createScenario(
+  projectId: string,
+  featureId: string,
+  payload: ScenarioPayload
+): Promise<ScenarioItem> {
+  return apiFetch<ScenarioItem>(scenariosPath(projectId, featureId), {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function updateScenario(
+  projectId: string,
+  featureId: string,
+  scenarioId: string,
+  payload: Partial<ScenarioPayload>
+): Promise<ScenarioItem> {
+  return apiFetch<ScenarioItem>(`${scenariosPath(projectId, featureId)}/${scenarioId}`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export async function deleteScenario(
+  projectId: string,
+  featureId: string,
+  scenarioId: string
+): Promise<void> {
+  return apiFetch<void>(`${scenariosPath(projectId, featureId)}/${scenarioId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function reorderScenarios(
+  projectId: string,
+  featureId: string,
+  ids: string[]
+): Promise<ScenarioItem[]> {
+  return apiFetch<ScenarioItem[]>(`${scenariosPath(projectId, featureId)}/order`, {
+    method: "PUT",
+    body: { ids },
   });
 }
 
