@@ -109,7 +109,7 @@ export function getActivityButton(log: AuditLogItem, projectId: string): Activit
   if (log.entityType === "DesignIntent") {
     return {
       label: "View",
-      href: `/projects/${projectId}/setup/intent`,
+      href: `/projects/${projectId}/intent`,
     };
   }
   return null;

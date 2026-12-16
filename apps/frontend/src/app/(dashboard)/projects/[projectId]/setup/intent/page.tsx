@@ -23,7 +23,7 @@ export default function DesignIntentSetupPage() {
         projectId={projectId}
         mode="setup"
         backHref={`/projects/${projectId}`}
-        onSaved={() => router.push(`/projects/${projectId}/setup/team`)}
+        onSaved={() => router.push(`/projects/${projectId}/setup/preview`)}
       />
     </div>
   );

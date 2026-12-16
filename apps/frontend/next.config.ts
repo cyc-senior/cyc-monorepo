@@ -17,6 +17,16 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  async redirects() {
+    return [
+      // Step 3 of the setup wizard used to be Team & roles.
+      {
+        source: "/projects/:projectId/setup/team",
+        destination: "/projects/:projectId/setup/preview",
+        permanent: false,
+      },
+    ];
+  },
   async rewrites() {
     return backendOrigin
       ? [
