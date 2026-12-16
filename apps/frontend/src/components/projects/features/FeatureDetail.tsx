@@ -281,7 +281,8 @@ export function FeatureDetail({ projectId, featureId }: { projectId: string; fea
           </ul>
         )}
 
-        <div className="space-y-3 border-t border-border pt-4">
+        {/* Hidden while a scenario is edited: the two forms share field ids. */}
+        <div hidden={editingId !== null} className="space-y-3 border-t border-border pt-4">
           <h3 className="text-sm font-semibold text-foreground">New scenario</h3>
           <ScenarioBuilder
             submitLabel="Save scenario"

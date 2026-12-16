@@ -179,7 +179,11 @@ function FontPicker({ id, label, fonts, value, error, onChange }: FontPickerProp
             error ? "border-destructive" : "border-border"
           )}
         >
-          {value ? <FontName key={value} family={value} /> : <span>{DEFAULT_OPTION}</span>}
+          {value ? (
+            <FontName key={value} family={value} />
+          ) : (
+            <span className="truncate">{DEFAULT_OPTION}</span>
+          )}
         </ComboboxTrigger>
         <ComboboxContent className="min-w-[280px]">
           <ComboboxInput
