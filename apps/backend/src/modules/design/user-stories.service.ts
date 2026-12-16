@@ -10,10 +10,12 @@ import {
   UserStoryDto,
   UserStoryQueryDto,
 } from './dto/user-story.dto'
+import { toScenarioDto } from './scenarios.service'
 
 /** The latest design round of a story, with what its design cycle needs. */
 const WITH_CYCLE = {
   personas: { select: { personaId: true }, orderBy: { createdAt: 'asc' } },
+  scenarios: { orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] },
   rounds: {
     orderBy: { roundNumber: 'desc' },
     take: 1,
@@ -37,7 +39,12 @@ const WITH_CYCLE = {
 
 type StoryWithCycle = Prisma.UserStoryGetPayload<{ include: typeof WITH_CYCLE }>
 
-function toDto({ rounds, personas, ...story }: StoryWithCycle): UserStoryDto {
+function toDto({
+  rounds,
+  personas,
+  scenarios,
+  ...story
+}: StoryWithCycle): UserStoryDto {
   const round = rounds[0]
   const designCycle: StoryDesignCycleDto | null = round
     ? {
@@ -60,6 +67,7 @@ function toDto({ rounds, personas, ...story }: StoryWithCycle): UserStoryDto {
   return {
     ...story,
     personaIds: personas.map((p) => p.personaId),
+    scenarios: scenarios.map(toScenarioDto),
     designCycle,
   }
 }

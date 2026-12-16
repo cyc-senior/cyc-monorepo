@@ -26,6 +26,7 @@
     "dev:token": "ts-node scripts/dev-token.ts",
     "dev:url": "ts-node scripts/dev-token.ts --url",
     "env:init": "ts-node scripts/init-env.ts",
+    "fonts:generate": "ts-node scripts/generate-font-list.ts",
     "ui-kit:reorder": "ts-node scripts/reorder-ui-kit.ts"
   },
   "dependencies": {
