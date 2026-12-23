@@ -239,10 +239,16 @@ export class UIVariantsService {
       platforms: project.platforms,
       designSystem: intent?.designSystem ?? 'SHADCN',
       standard: accessibilityStandard(intent?.designStandards),
+      iconSet: intent?.iconSet,
       brandColors: [
         intent?.primaryColor,
         intent?.secondaryColor,
         intent?.accentColor,
+        intent?.neutralColor,
+        intent?.successColor,
+        intent?.warningColor,
+        intent?.errorColor,
+        intent?.infoColor,
       ].filter((color): color is string => Boolean(color)),
     }
   }

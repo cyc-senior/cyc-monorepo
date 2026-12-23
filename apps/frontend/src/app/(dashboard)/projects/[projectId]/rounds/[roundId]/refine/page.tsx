@@ -938,7 +938,7 @@ function RefineContent() {
     }
     if (kind === "prompt") {
       const storyId = job.inputSnapshot?.stories?.[0]?.id;
-      router.push(storyId ? `/projects/${projectId}/stories/${storyId}/prompt` : `/projects/${projectId}`);
+      router.push(storyId ? `/projects/${projectId}/features/${storyId}/prompt` : `/projects/${projectId}`);
       return;
     }
     if (kind !== "retry") return;

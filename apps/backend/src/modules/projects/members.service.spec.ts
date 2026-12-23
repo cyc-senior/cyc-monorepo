@@ -22,7 +22,7 @@ describe('MembersService', () => {
   }
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
-    user: { findFirst: jest.fn() },
+    workspaceMember: { findFirst: jest.fn() },
     projectMember: { create: jest.fn() },
   }
   const service = new MembersService(prisma as unknown as PrismaService)
@@ -40,12 +40,13 @@ describe('MembersService', () => {
     tx.projectMember.update.mockImplementation(({ data }) => ({ ...data }))
   })
 
-  it('reports an unregistered email', async () => {
-    prisma.user.findFirst.mockResolvedValue(null)
+  it('reports an email that is not in the project’s workspace', async () => {
+    prisma.workspaceMember.findFirst.mockResolvedValue(null)
 
     await expect(
-      service.add(PROJECT, { email: 'a@b.c', role: 'PRODUCT_OWNER' }),
+      service.add(PROJECT, 'ws-1', { email: 'a@b.c', role: 'PRODUCT_OWNER' }),
     ).rejects.toBeInstanceOf(NotFoundException)
+    expect(prisma.projectMember.create).not.toHaveBeenCalled()
   })
 
   describe('changeRole', () => {

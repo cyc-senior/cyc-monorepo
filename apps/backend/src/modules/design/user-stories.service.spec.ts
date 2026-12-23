@@ -7,6 +7,7 @@ describe('UserStoriesService soft delete', () => {
     projectId: 'p-1',
     title: 'Book a room',
     personas: [],
+    scenarios: [],
     rounds: [],
   }
   const prisma = {
@@ -48,6 +49,36 @@ describe('UserStoriesService soft delete', () => {
       },
       data: { status: 'CANCELLED', finishedAt: expect.any(Date) },
     })
+  })
+
+  it('returns the scenarios with their steps', async () => {
+    prisma.userStory.findFirstOrThrow.mockResolvedValue({
+      ...story,
+      scenarios: [
+        {
+          id: 'sc-1',
+          storyId: 's-1',
+          name: 'Books a free room',
+          position: 0,
+          steps: [
+            { keyword: 'WHEN', text: 'I book room 2' },
+            { keyword: 'THEN', text: 'I see a confirmation' },
+          ],
+        },
+      ],
+    })
+
+    const dto = await service.get('p-1', 's-1')
+
+    expect(dto.scenarios).toEqual([
+      expect.objectContaining({
+        id: 'sc-1',
+        steps: [
+          { keyword: 'WHEN', text: 'I book room 2' },
+          { keyword: 'THEN', text: 'I see a confirmation' },
+        ],
+      }),
+    ])
   })
 
   it('only finds stories that are not deleted', async () => {

@@ -251,6 +251,16 @@ enum Platform {
   TABLET
 }
 
+/// The icon library designs draw their icons from.
+enum IconSet {
+  LUCIDE
+  MATERIAL_SYMBOLS
+  HUGEICONS
+  HEROICONS
+  TABLER
+  PHOSPHOR
+}
+
 /// The design intent of a project: the reusable context every generation is
 /// grounded in (together with the project's user personas). Defined after the
 /// project is created; one per project.
@@ -265,11 +275,23 @@ model DesignIntent {
   designStandards  String[]  @default(["WCAG 2.1 AA"])
   /// Extra design-system / standards guidance.
   designGuidelines String?
-  /// Brand & corporate identity: three hex colors (#RRGGBB) and notes.
+  /// Brand & corporate identity: hex colors (#RRGGBB) by role, and notes. Only
+  /// the primary is required; an empty role keeps the design system's default.
   primaryColor     String?
   secondaryColor   String?
   accentColor      String?
+  neutralColor     String?
+  successColor     String?
+  warningColor     String?
+  errorColor       String?
+  infoColor        String?
+  /// Other brand colors: `[{ name, hex, usage }]`, at most 6.
+  extraColors      Json      @default("[]")
   brandGuidelines  String?
+  /// Google Fonts families; null = the design system's own font.
+  headingFont      String?
+  bodyFont         String?
+  iconSet          IconSet   @default(LUCIDE)
   /// How the copy in the design should sound (also steers the LLM's wording).
   toneOfVoice      String?
   /// Brief fields of the earlier free-form model, kept read-only so the
@@ -378,6 +400,8 @@ enum PromptDraftStatus {
   CANCELLED
 }
 
+/// A Feature in the product's language (the UI calls it a Feature). The
+/// table and API keep the earlier name, so existing rounds stay linked.
 model UserStory {
   id                 String            @id @default(uuid()) @db.Uuid
   projectId          String            @db.Uuid
@@ -407,10 +431,36 @@ model UserStory {
   personas   UserStoryPersona[]
   draftJobs  PromptDraftJob[]   @relation("StoryPromptDraftJobs")
   draftJob   PromptDraftJob?    @relation("CurrentPromptDraftJob", fields: [draftJobId], references: [id], onDelete: SetNull)
+  scenarios  Scenario[]
 
   @@index([projectId, deletedAt])
   @@index([generationId])
   @@map("user_stories")
+}
+
+/// The keyword a Gherkin step starts with (stored inside `Scenario.steps`).
+enum StepKeyword {
+  GIVEN
+  WHEN
+  THEN
+  AND
+}
+
+/// One Gherkin acceptance scenario of a feature (a `UserStory`).
+model Scenario {
+  id        String   @id @default(uuid()) @db.Uuid
+  storyId   String   @db.Uuid
+  name      String
+  position  Int
+  /// `[{ keyword: StepKeyword, text }]`, in reading order.
+  steps     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  story UserStory @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@index([storyId, position])
+  @@map("scenarios")
 }
 
 model PromptDraftJob {

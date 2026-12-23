@@ -124,6 +124,11 @@ export class PromptDraftProcessor
       const [story, intent, persona] = await Promise.all([
         this.prisma.userStory.findFirst({
           where: { id: storyId, projectId, deletedAt: null },
+          include: {
+            scenarios: {
+              orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+            },
+          },
         }),
         this.prisma.designIntent.findFirst({
           where: { projectId },

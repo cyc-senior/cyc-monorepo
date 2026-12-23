@@ -20,6 +20,7 @@ import {
   StoryOrigin,
   UserStoryStatus,
 } from '../../../generated/prisma/client'
+import { ScenarioDto } from './scenario.dto'
 
 export class CreateUserStoryDto {
   /** @example 'Pay with a saved card' */
@@ -140,6 +141,10 @@ export class UserStoryDto {
   /** The personas this story targets (its Scope). */
   @ApiProperty({ type: [String], format: 'uuid' })
   personaIds: string[]
+
+  /** The feature's Gherkin acceptance scenarios, in order. */
+  @ApiProperty({ type: () => [ScenarioDto] })
+  scenarios: ScenarioDto[]
 
   /** MANUAL, or AI for a draft written by the model (always starts as DRAFT). */
   @ApiProperty({ enum: StoryOrigin, enumName: 'StoryOrigin' })

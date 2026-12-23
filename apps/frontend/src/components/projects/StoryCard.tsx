@@ -46,7 +46,7 @@ interface StoryCardProps {
 }
 
 /**
- * A user story in the project's Overview and User stories tab: its A/B
+ * A feature in the project's Overview and Features tab: its A/B
  * designs (or that there are none yet), code, cycle step, title and problem,
  * and a menu to open, edit or delete it.
  */
@@ -60,6 +60,7 @@ export function StoryCard({ projectId, story, code, canEdit, onDeleted }: StoryC
   const currentStep = storySteps(projectId, story).find((step) => step.state === "current");
   const designs = story.designCycle?.variantCount ?? 0;
   const generating = Boolean(story.designCycle?.activeJob);
+  const scenarioCount = story.scenarios?.length ?? 0;
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -70,7 +71,7 @@ export function StoryCard({ projectId, story, code, canEdit, onDeleted }: StoryC
       onDeleted(story.id);
       window.dispatchEvent(new CustomEvent(STORIES_CHANGED_EVENT, { detail: { projectId } }));
     } catch {
-      setError("Couldn't delete the story. Try again.");
+      setError("Couldn't delete the feature. Try again.");
     } finally {
       setDeleting(false);
     }
@@ -144,9 +145,9 @@ export function StoryCard({ projectId, story, code, canEdit, onDeleted }: StoryC
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild className="cursor-pointer gap-2">
-                        <Link href={`/projects/${projectId}/stories/${story.id}`}>
+                        <Link href={`/projects/${projectId}/features/${story.id}/edit`}>
                           <HugeIcon icon={PencilEdit02Icon} size={16} />
-                          Edit story
+                          Edit feature
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
@@ -166,6 +167,11 @@ export function StoryCard({ projectId, story, code, canEdit, onDeleted }: StoryC
             {story.problemStatement && (
               <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{story.problemStatement}</p>
             )}
+            <p className="text-xs text-muted-foreground">
+              {scenarioCount === 0
+                ? "No scenarios yet"
+                : `${scenarioCount} ${scenarioCount === 1 ? "scenario" : "scenarios"}`}
+            </p>
           </div>
         </div>
       </Card>
@@ -175,7 +181,7 @@ export function StoryCard({ projectId, story, code, canEdit, onDeleted }: StoryC
           <DialogHeader>
             <DialogTitle>Delete {code}?</DialogTitle>
             <DialogDescription>
-              The story, its prompt, chat and designs will be removed from this project
+              The feature, its scenarios, prompt, chat and designs will be removed from this project
               {generating ? ", and its running generation will stop" : ""}.
             </DialogDescription>
           </DialogHeader>
@@ -189,7 +195,7 @@ export function StoryCard({ projectId, story, code, canEdit, onDeleted }: StoryC
               Cancel
             </Button>
             <Button type="button" variant="destructive" disabled={deleting} onClick={handleDelete}>
-              {deleting ? "Deleting…" : "Delete story"}
+              {deleting ? "Deleting…" : "Delete feature"}
             </Button>
           </DialogFooter>
         </DialogContent>

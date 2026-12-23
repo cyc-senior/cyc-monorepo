@@ -1,6 +1,8 @@
 import { DomUtils, parseDocument } from 'htmlparser2'
 
-import { Platform, UiLibrary } from '../../../generated/prisma/client'
+import { IconSet, Platform, UiLibrary } from '../../../generated/prisma/client'
+import { ICON_SETS } from './icons/icon-sets'
+import { unknownIcons } from './icons/resolve-icons'
 import { MAX_HTML_BYTES, sanitizeDesignHtml } from './sanitize-html-design'
 
 type Element = ReturnType<typeof DomUtils.findAll>[number]
@@ -46,6 +48,8 @@ export interface HtmlContext {
   requireKit?: boolean
   /** The design intent's accessibility standard; sets the contrast minimums. */
   standard?: string
+  /** The design intent's icon set; `data-icon` names must exist in it. */
+  iconSet?: IconSet
 }
 
 export interface HtmlCheck {
@@ -108,6 +112,7 @@ export function checkHtml(raw: string, context: HtmlContext): HtmlCheck {
   checkLinks(dom, issues)
   checkBrand(`${style}\n${inlineStyles}`, context, issues)
   checkKit(dom, ownStyle, context, issues)
+  checkIcons(html, context, issues)
   checkContrast(style, ownStyle, context, issues)
 
   const errors = issues.filter((issue) => issue.severity === 'error').length
@@ -495,6 +500,31 @@ function checkKit(
       message: `Your CSS restyles ${kit.name} components; keep your <style> to page layout and use the kit's variants and tokens.`,
     })
   }
+}
+
+/** Icon placeholders must name icons the project's icon set has. */
+function checkIcons(
+  html: string,
+  context: HtmlContext,
+  issues: HtmlIssue[],
+): void {
+  if (!context.iconSet) {
+    return
+  }
+  const unknown = unknownIcons(html, context.iconSet)
+  if (unknown.length === 0) {
+    return
+  }
+  const set = ICON_SETS[context.iconSet]
+  const examples = [set.icons.search, set.icons.settings, set.icons.trash]
+  issues.push({
+    rule: 'kit',
+    severity: context.requireKit ? 'error' : 'warning',
+    message: `${set.label} has no icon named ${unknown
+      .slice(0, 15)
+      .map((name) => `"${name}"`)
+      .join(', ')}; use ${set.naming}, such as ${examples.join(', ')}.`,
+  })
 }
 
 const isContainer = (el: Element) =>

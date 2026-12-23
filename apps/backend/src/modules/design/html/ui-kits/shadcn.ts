@@ -6,8 +6,8 @@
  * change its look are written as `data-variant` / `data-size` / `data-state`.
  * A design built from this markup maps 1:1 onto shadcn components.
  */
-export const SHADCN_FONT =
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap'
+/** The kit's own font, used when the design intent picks none. */
+export const SHADCN_FONT = { family: 'Inter', weights: [400, 500, 600, 700] }
 
 export const SHADCN_CSS = `
 :root {
@@ -26,6 +26,17 @@ export const SHADCN_CSS = `
   --accent: #f5f5f5;
   --accent-foreground: #171717;
   --destructive: #e7000b;
+  --destructive-foreground: #ffffff;
+  --destructive-text: #e7000b;
+  --success: #15803d;
+  --success-foreground: #ffffff;
+  --success-text: #15803d;
+  --warning: #b45309;
+  --warning-foreground: #ffffff;
+  --warning-text: #b45309;
+  --info: #1d4ed8;
+  --info-foreground: #ffffff;
+  --info-text: #1d4ed8;
   --border: #e5e5e5;
   --input: #e5e5e5;
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
@@ -37,9 +48,11 @@ body {
   margin: 0;
   background: var(--background);
   color: var(--foreground);
-  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
 }
+:where(h1, h2, h3, h4, h5, h6) { font-family: var(--font-heading); }
+svg[data-icon] { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -0.25em; flex-shrink: 0; }
 [data-slot] :where(svg) { flex-shrink: 0; }
 :where([data-slot]):focus-visible {
   outline: none;
@@ -76,13 +89,15 @@ body {
 }
 [data-slot="button"] svg { width: 1rem; height: 1rem; }
 [data-slot="button"]:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
-[data-slot="button"][data-variant="destructive"] { background: var(--destructive); color: #fff; }
+[data-slot="button"][data-variant="destructive"] { background: var(--destructive); color: var(--destructive-foreground); }
 [data-slot="button"][data-variant="destructive"]:hover { background: color-mix(in oklab, var(--destructive) 90%, transparent); }
 [data-slot="button"][data-variant="outline"] { background: var(--background); color: var(--foreground); border-color: var(--border); }
 [data-slot="button"][data-variant="outline"]:hover,
 [data-slot="button"][data-variant="ghost"]:hover { background: var(--accent); color: var(--accent-foreground); }
 [data-slot="button"][data-variant="secondary"] { background: var(--secondary); color: var(--secondary-foreground); }
 [data-slot="button"][data-variant="secondary"]:hover { background: color-mix(in oklab, var(--secondary) 80%, var(--foreground) 5%); }
+[data-slot="button"][data-variant="brand-secondary"] { background: var(--brand-secondary); color: var(--brand-secondary-foreground); }
+[data-slot="button"][data-variant="brand-secondary"]:hover { background: color-mix(in oklab, var(--brand-secondary) 90%, transparent); }
 [data-slot="button"][data-variant="ghost"] { background: transparent; color: var(--foreground); box-shadow: none; }
 [data-slot="button"][data-variant="link"] { background: transparent; color: var(--primary-text); box-shadow: none; text-underline-offset: 4px; }
 [data-slot="button"][data-variant="link"]:hover { text-decoration: underline; background: transparent; }
@@ -120,7 +135,7 @@ body {
 [data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] { transform: translateX(calc(100% - 2px)); }
 [data-slot="form-item"] { display: grid; gap: 0.5rem; }
 [data-slot="form-description"] { color: var(--muted-foreground); font-size: 0.875rem; margin: 0; }
-[data-slot="form-message"] { color: var(--destructive); font-size: 0.875rem; margin: 0; }
+[data-slot="form-message"] { color: var(--destructive-text); font-size: 0.875rem; margin: 0; }
 
 /* Card */
 [data-slot="card"] {
@@ -130,7 +145,7 @@ body {
 }
 [data-slot="card-header"] { display: grid; grid-auto-rows: min-content; align-items: start; gap: 0.375rem; padding: 0 1.5rem; }
 [data-slot="card-header"]:has([data-slot="card-action"]) { grid-template-columns: 1fr auto; }
-[data-slot="card-title"] { margin: 0; font-weight: 600; line-height: 1; font-size: 1rem; }
+[data-slot="card-title"] { margin: 0; font-family: var(--font-heading); font-weight: 600; line-height: 1; font-size: 1rem; }
 [data-slot="card-description"] { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; }
 [data-slot="card-action"] { grid-column-start: 2; grid-row: span 2 / span 2; align-self: start; justify-self: end; }
 [data-slot="card-content"] { padding: 0 1.5rem; }
@@ -145,7 +160,11 @@ body {
 }
 [data-slot="badge"] svg { width: 0.75rem; height: 0.75rem; }
 [data-slot="badge"][data-variant="secondary"] { background: var(--secondary); color: var(--secondary-foreground); }
-[data-slot="badge"][data-variant="destructive"] { background: var(--destructive); color: #fff; }
+[data-slot="badge"][data-variant="destructive"] { background: var(--destructive); color: var(--destructive-foreground); }
+[data-slot="badge"][data-variant="accent"] { background: var(--brand-accent-tint); color: var(--brand-accent-on-tint); }
+[data-slot="badge"][data-variant="success"] { background: var(--success); color: var(--success-foreground); }
+[data-slot="badge"][data-variant="warning"] { background: var(--warning); color: var(--warning-foreground); }
+[data-slot="badge"][data-variant="info"] { background: var(--info); color: var(--info-foreground); }
 [data-slot="badge"][data-variant="outline"] { background: transparent; color: var(--foreground); border-color: var(--border); }
 
 /* Alert */
@@ -154,9 +173,12 @@ body {
   width: 100%; border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 1rem;
   font-size: 0.875rem; background: var(--card); color: var(--card-foreground);
 }
-[data-slot="alert"]:has(> svg) { grid-template-columns: 1rem 1fr; column-gap: 0.75rem; }
+[data-slot="alert"]:has(> svg), [data-slot="alert"]:has(> i[data-icon]) { grid-template-columns: 1rem 1fr; column-gap: 0.75rem; }
 [data-slot="alert"] > svg { width: 1rem; height: 1rem; transform: translateY(0.125rem); }
-[data-slot="alert"][data-variant="destructive"] { color: var(--destructive); }
+[data-slot="alert"][data-variant="destructive"] { color: var(--destructive-text); }
+[data-slot="alert"][data-variant="success"] { color: var(--success-text); border-color: color-mix(in oklab, var(--success) 35%, transparent); }
+[data-slot="alert"][data-variant="warning"] { color: var(--warning-text); border-color: color-mix(in oklab, var(--warning) 35%, transparent); }
+[data-slot="alert"][data-variant="info"] { color: var(--info-text); border-color: color-mix(in oklab, var(--info) 35%, transparent); }
 [data-slot="alert-title"] { grid-column-start: 2; min-height: 1rem; font-weight: 500; letter-spacing: -0.01em; }
 [data-slot="alert-description"] { grid-column-start: 2; display: grid; gap: 0.25rem; color: var(--muted-foreground); }
 
@@ -215,7 +237,7 @@ body {
 }
 [data-slot="dialog-header"], [data-slot="sheet-header"] { display: flex; flex-direction: column; gap: 0.5rem; }
 [data-slot="dialog-footer"], [data-slot="sheet-footer"] { display: flex; justify-content: flex-end; gap: 0.5rem; }
-[data-slot="dialog-title"], [data-slot="sheet-title"] { margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1; }
+[data-slot="dialog-title"], [data-slot="sheet-title"] { margin: 0; font-family: var(--font-heading); font-size: 1.125rem; font-weight: 600; line-height: 1; }
 [data-slot="dialog-description"], [data-slot="sheet-description"] { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; }
 [data-slot="sheet-content"] { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--background); box-shadow: var(--shadow-lg); }
 [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"] {
@@ -230,14 +252,14 @@ body {
 
 /** What the model is told about the kit: the markup of each component. */
 export const SHADCN_REFERENCE = `shadcn/ui (new-york). Its stylesheet is added to your document for you; build every component from this markup (the data-* attributes select the styles; do not add classes or CSS for them unless the request explicitly asks to restyle a component: then write CSS for its [data-slot="…"] selector, which overrides the kit and is shown to the designer as off-kit; never write a component name as a class such as class="card" or class="card-header": only data-slot is styled):
-- Button: <button type="button" data-slot="button" data-variant="default|secondary|outline|ghost|destructive|link" data-size="default|sm|lg|icon">Label</button>. A link that looks like a button: <a href="#" data-slot="button" data-variant="…">.
+- Button: <button type="button" data-slot="button" data-variant="default|secondary|brand-secondary|outline|ghost|destructive|link" data-size="default|sm|lg|icon">Label</button>. "secondary" is a quiet grey button; "brand-secondary" is filled with the brand's secondary color. A link that looks like a button: <a href="#" data-slot="button" data-variant="…">.
 - Label + Input: <label data-slot="label" for="x">Email</label> <input data-slot="input" id="x" type="email">. Also <textarea data-slot="textarea">, <select data-slot="select">, <input type="checkbox" data-slot="checkbox">, <input type="radio" data-slot="radio-group-item">, <button role="switch" aria-checked="true" data-slot="switch" data-state="checked"><span data-slot="switch-thumb"></span></button>. Group a field as <div data-slot="form-item">label, control, <p data-slot="form-description">…</p></div>.
 - Toggle group (segmented choices such as group size or time slots): <div role="radiogroup" aria-label="Group size" data-slot="toggle-group"><label data-slot="toggle-group-item" data-state="on"><input type="radio" class="sr-only" name="size" value="4" checked> 4</label>…</div>. The input inside is visually hidden; never show a bare radio or checkbox next to a button-styled label.
 - Card: <div data-slot="card"><div data-slot="card-header"><h3 data-slot="card-title">…</h3><p data-slot="card-description">…</p><div data-slot="card-action">…</div></div><div data-slot="card-content">…</div><div data-slot="card-footer">…</div></div>.
-- Badge: <span data-slot="badge" data-variant="default|secondary|destructive|outline">…</span>.
-- Alert: <div role="alert" data-slot="alert" data-variant="default|destructive"><svg …/><div data-slot="alert-title">…</div><div data-slot="alert-description">…</div></div>.
+- Badge: <span data-slot="badge" data-variant="default|secondary|accent|success|warning|info|destructive|outline">…</span>.
+- Alert: <div role="alert" data-slot="alert" data-variant="default|success|warning|info|destructive"><i data-icon="…"></i><div data-slot="alert-title">…</div><div data-slot="alert-description">…</div></div>.
 - Tabs: <div data-slot="tabs"><div role="tablist" data-slot="tabs-list"><button role="tab" data-slot="tabs-trigger" data-state="active" aria-selected="true">…</button>…</div><div role="tabpanel" data-slot="tabs-content">…</div></div>.
 - Table: <div data-slot="table-container"><table data-slot="table"><thead data-slot="table-header"><tr data-slot="table-row"><th data-slot="table-head">…</th></tr></thead><tbody data-slot="table-body"><tr data-slot="table-row"><td data-slot="table-cell">…</td></tr></tbody></table></div>.
 - Also: <hr data-slot="separator">, <span data-slot="avatar"><span data-slot="avatar-fallback">AB</span></span>, <div data-slot="progress"><div data-slot="progress-indicator" style="width:60%"></div></div>, <div data-slot="skeleton">, breadcrumb (<nav aria-label="breadcrumb"><ol data-slot="breadcrumb-list"><li data-slot="breadcrumb-item"><a data-slot="breadcrumb-link">…</a></li>…<li data-slot="breadcrumb-item"><span data-slot="breadcrumb-page">…</span></li></ol></nav>), dialog/sheet/popover/dropdown-menu/tooltip content (data-slot="dialog-content", "dialog-header", "dialog-title", "dialog-description", "dialog-footer", …) shown statically.
 Layout: wrap the content of EVERY top-level region (the <header> bar, each <section> or block in <main>, the <footer>) in <div data-layout="container">, which centres it at max 1200px with consistent side padding, so every region lines up on the same left and right edges. Put your own grids/flex rows inside the container. .sr-only hides an element visually but keeps it for screen readers.
-Tokens (CSS variables): --background, --foreground, --card, --primary, --primary-foreground, --primary-text (the primary color darkened enough to be readable as text on white), --secondary, --muted, --muted-foreground, --accent, --destructive, --border, --input, --ring, --radius.`
+Tokens (CSS variables): --background, --foreground, --card, --primary, --primary-foreground, --primary-text (the primary color darkened enough to be readable as text on white), --secondary, --muted, --muted-foreground, --accent, --destructive, --success, --warning, --info (each with -foreground for text on it and -text for text on white), --border, --input, --ring, --radius, --font-heading, --font-body.`

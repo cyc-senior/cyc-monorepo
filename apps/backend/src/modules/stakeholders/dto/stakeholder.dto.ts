@@ -10,7 +10,9 @@ import {
 
 import { JsonOutput } from '../../../common/decorators/json-field.decorator'
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto'
+import { ExtraColorDto } from '../../design/dto/design-intent.dto'
 import {
+  IconSet,
   Platform,
   Prisma,
   ReportType,
@@ -165,6 +167,27 @@ export class HandoffBrandColorsDto {
   secondary: string | null
 
   accent: string | null
+
+  neutral: string | null
+
+  success: string | null
+
+  warning: string | null
+
+  error: string | null
+
+  info: string | null
+
+  /** Other brand colors. */
+  @ApiProperty({ type: () => [ExtraColorDto] })
+  extra: ExtraColorDto[]
+}
+
+/** Google Fonts families; null = the design system's font. */
+export class HandoffFontsDto {
+  heading: string | null
+
+  body: string | null
 }
 
 export class HandoffDto {
@@ -179,6 +202,13 @@ export class HandoffDto {
 
   @ApiProperty({ type: () => HandoffBrandColorsDto })
   brandColors: HandoffBrandColorsDto
+
+  @ApiProperty({ type: () => HandoffFontsDto })
+  fonts: HandoffFontsDto
+
+  /** Icon set of the design intent (null until it is defined). */
+  @ApiProperty({ enum: IconSet, enumName: 'IconSet', nullable: true })
+  iconSet: IconSet | null
 
   brandGuidelines: string | null
 

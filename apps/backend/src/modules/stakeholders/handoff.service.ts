@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 
 import { PrismaService } from '../../prisma/prisma.service'
+import { parseExtraColors } from '../design/html/ui-kits/brand'
 import { accessibilitySummary, elementUsage } from './design-insights'
 import {
   HandoffDto,
@@ -46,7 +47,18 @@ export class HandoffService {
         primary: intent?.primaryColor ?? null,
         secondary: intent?.secondaryColor ?? null,
         accent: intent?.accentColor ?? null,
+        neutral: intent?.neutralColor ?? null,
+        success: intent?.successColor ?? null,
+        warning: intent?.warningColor ?? null,
+        error: intent?.errorColor ?? null,
+        info: intent?.infoColor ?? null,
+        extra: parseExtraColors(intent?.extraColors),
       },
+      fonts: {
+        heading: intent?.headingFont ?? null,
+        body: intent?.bodyFont ?? null,
+      },
+      iconSet: intent?.iconSet ?? null,
       brandGuidelines: intent?.brandGuidelines ?? null,
       rounds: rounds.map((round) => ({
         id: round.id,

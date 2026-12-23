@@ -5,8 +5,8 @@
  * MuiButton-contained`, `MuiCard-root`, …), the same ones MUI renders, so a
  * design built from this markup maps 1:1 onto @mui/material components.
  */
-export const MUI_FONT =
-  'https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap'
+/** The kit's own font, used when the design intent picks none. */
+export const MUI_FONT = { family: 'Roboto', weights: [300, 400, 500, 700] }
 
 const ELEVATION = {
   1: '0px 2px 1px -1px rgba(0,0,0,0.2),0px 1px 1px 0px rgba(0,0,0,0.14),0px 1px 3px 0px rgba(0,0,0,0.12)',
@@ -25,16 +25,26 @@ export const MUI_CSS = `
   --mui-background: #ffffff;
   --mui-background-default: #fafafa;
   --mui-error: #d32f2f;
+  --mui-error-contrast: #ffffff;
+  --mui-error-text: #d32f2f;
   --mui-success: #2e7d32;
+  --mui-success-contrast: #ffffff;
+  --mui-success-text: #2e7d32;
   --mui-warning: #ed6c02;
+  --mui-warning-contrast: #ffffff;
+  --mui-warning-text: #a84d01;
   --mui-info: #0288d1;
+  --mui-info-contrast: #ffffff;
+  --mui-info-text: #016fab;
 }
 *, ::before, ::after { box-sizing: border-box; }
 body {
   margin: 0; background: var(--mui-background-default); color: var(--mui-text-primary);
-  font-family: "Roboto", "Helvetica", "Arial", sans-serif; font-size: 1rem; line-height: 1.5; letter-spacing: 0.00938em;
+  font-family: var(--font-body); font-size: 1rem; line-height: 1.5; letter-spacing: 0.00938em;
   -webkit-font-smoothing: antialiased;
 }
+:where(h1, h2, h3, h4, h5, h6) { font-family: var(--font-heading); }
+svg[data-icon] { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -0.25em; flex-shrink: 0; }
 
 /* Layout primitives (also accepts MuiContainer-root) */
 [data-layout="container"] { width: 100%; max-width: 1200px; margin-inline: auto; padding-inline: 24px; }
@@ -57,6 +67,7 @@ body {
 .MuiTypography-h4 { font-weight: 400; font-size: 2.125rem; line-height: 1.235; letter-spacing: 0.00735em; }
 .MuiTypography-h5 { font-weight: 400; font-size: 1.5rem; line-height: 1.334; }
 .MuiTypography-h6 { font-weight: 500; font-size: 1.25rem; line-height: 1.6; letter-spacing: 0.0075em; }
+.MuiTypography-h1, .MuiTypography-h2, .MuiTypography-h3, .MuiTypography-h4, .MuiTypography-h5, .MuiTypography-h6 { font-family: var(--font-heading); }
 .MuiTypography-subtitle1 { font-weight: 400; font-size: 1rem; line-height: 1.75; letter-spacing: 0.00938em; }
 .MuiTypography-subtitle2 { font-weight: 500; font-size: 0.875rem; line-height: 1.57; letter-spacing: 0.00714em; }
 .MuiTypography-body1 { font-weight: 400; font-size: 1rem; line-height: 1.5; letter-spacing: 0.00938em; }
@@ -82,8 +93,8 @@ body {
 .MuiButton-colorSecondary { color: var(--mui-secondary-text); }
 .MuiButton-contained.MuiButton-colorSecondary { background: var(--mui-secondary); color: var(--mui-secondary-contrast); }
 .MuiButton-outlined.MuiButton-colorSecondary { border-color: color-mix(in srgb, var(--mui-secondary) 50%, transparent); }
-.MuiButton-colorError { color: var(--mui-error); }
-.MuiButton-contained.MuiButton-colorError { background: var(--mui-error); color: #fff; }
+.MuiButton-colorError { color: var(--mui-error-text); }
+.MuiButton-contained.MuiButton-colorError { background: var(--mui-error); color: var(--mui-error-contrast); }
 .MuiButton-sizeSmall { padding: 4px 10px; font-size: 0.8125rem; }
 .MuiButton-outlined.MuiButton-sizeSmall { padding: 3px 9px; }
 .MuiButton-sizeLarge { padding: 8px 22px; font-size: 0.9375rem; }
@@ -110,7 +121,7 @@ body {
 .MuiCard-root { overflow: hidden; background: var(--mui-background); border-radius: 4px; box-shadow: ${ELEVATION[1]}; }
 .MuiCardHeader-root { display: flex; align-items: center; gap: 16px; padding: 16px; }
 .MuiCardHeader-content { flex: 1 1 auto; }
-.MuiCardHeader-title { margin: 0; font-size: 1.5rem; font-weight: 400; line-height: 1.334; }
+.MuiCardHeader-title { margin: 0; font-family: var(--font-heading); font-size: 1.5rem; font-weight: 400; line-height: 1.334; }
 .MuiCardHeader-subheader { margin: 0; font-size: 0.875rem; color: var(--mui-text-secondary); }
 .MuiCardContent-root { padding: 16px; }
 .MuiCardContent-root:last-child { padding-bottom: 24px; }
@@ -171,8 +182,11 @@ body {
 .MuiChip-colorPrimary { background: var(--mui-primary); color: var(--mui-primary-contrast); }
 .MuiChip-outlined.MuiChip-colorPrimary { background: transparent; color: var(--mui-primary-text); border-color: color-mix(in srgb, var(--mui-primary) 70%, transparent); }
 .MuiChip-colorSecondary { background: var(--mui-secondary); color: var(--mui-secondary-contrast); }
-.MuiChip-colorSuccess { background: var(--mui-success); color: #fff; }
-.MuiChip-colorError { background: var(--mui-error); color: #fff; }
+.MuiChip-colorSuccess { background: var(--mui-success); color: var(--mui-success-contrast); }
+.MuiChip-colorError { background: var(--mui-error); color: var(--mui-error-contrast); }
+.MuiChip-colorWarning { background: var(--mui-warning); color: var(--mui-warning-contrast); }
+.MuiChip-colorInfo { background: var(--mui-info); color: var(--mui-info-contrast); }
+.MuiChip-colorAccent { background: var(--brand-accent-tint); color: var(--brand-accent-on-tint); }
 .MuiChip-sizeSmall { height: 24px; }
 .MuiChip-sizeSmall .MuiChip-label { padding: 0 8px; }
 
@@ -183,12 +197,14 @@ body {
 .MuiAlert-message { padding: 8px 0; min-width: 0; overflow: auto; }
 .MuiAlert-action { display: flex; align-items: flex-start; margin-left: auto; padding: 4px 0 0 16px; margin-right: -8px; }
 .MuiAlertTitle-root { margin: -2px 0 0.35em; font-weight: 500; font-size: 1rem; line-height: 1.5; }
-.MuiAlert-standardSuccess { background: rgb(237,247,237); color: rgb(30,70,32); }
-.MuiAlert-standardInfo { background: rgb(229,246,253); color: rgb(1,67,97); }
-.MuiAlert-standardWarning { background: rgb(255,244,229); color: rgb(102,60,0); }
-.MuiAlert-standardError { background: rgb(253,237,237); color: rgb(95,33,32); }
-.MuiAlert-filledSuccess { background: var(--mui-success); color: #fff; }
-.MuiAlert-filledError { background: var(--mui-error); color: #fff; }
+.MuiAlert-standardSuccess { background: var(--mui-success-tint, rgb(237,247,237)); color: var(--mui-success-on-tint, rgb(30,70,32)); }
+.MuiAlert-standardInfo { background: var(--mui-info-tint, rgb(229,246,253)); color: var(--mui-info-on-tint, rgb(1,67,97)); }
+.MuiAlert-standardWarning { background: var(--mui-warning-tint, rgb(255,244,229)); color: var(--mui-warning-on-tint, rgb(102,60,0)); }
+.MuiAlert-standardError { background: var(--mui-error-tint, rgb(253,237,237)); color: var(--mui-error-on-tint, rgb(95,33,32)); }
+.MuiAlert-filledSuccess { background: var(--mui-success); color: var(--mui-success-contrast); }
+.MuiAlert-filledInfo { background: var(--mui-info); color: var(--mui-info-contrast); }
+.MuiAlert-filledWarning { background: var(--mui-warning); color: var(--mui-warning-contrast); }
+.MuiAlert-filledError { background: var(--mui-error); color: var(--mui-error-contrast); }
 
 /* Tabs */
 .MuiTabs-root { display: flex; min-height: 48px; overflow: hidden; border-bottom: 1px solid var(--mui-divider); }
@@ -250,7 +266,7 @@ body {
 
 /* Overlays shown statically */
 .MuiDialog-paper { margin: 32px auto; max-width: 600px; background: var(--mui-background); border-radius: 4px; box-shadow: ${ELEVATION[24]}; }
-.MuiDialogTitle-root { margin: 0; padding: 16px 24px; font-size: 1.25rem; font-weight: 500; line-height: 1.6; }
+.MuiDialogTitle-root { margin: 0; padding: 16px 24px; font-family: var(--font-heading); font-size: 1.25rem; font-weight: 500; line-height: 1.6; }
 .MuiDialogContent-root { padding: 20px 24px; }
 .MuiDialogActions-root { display: flex; justify-content: flex-end; gap: 8px; padding: 8px; }
 .MuiSnackbarContent-root {
@@ -261,17 +277,17 @@ body {
 
 /** What the model is told about the kit: the markup of each component. */
 export const MUI_REFERENCE = `Material UI (MUI v6, default theme). Its stylesheet is added to your document for you; build every component from this markup (MUI's own class names select the styles; do not write CSS for these classes, unless the request explicitly asks to restyle a component: then write CSS for its class, which overrides the kit and is shown to the designer as off-kit):
-- Button: <button type="button" class="MuiButton-root MuiButton-contained|MuiButton-outlined|MuiButton-text [MuiButton-colorSecondary] [MuiButton-sizeSmall|MuiButton-sizeLarge] [MuiButton-fullWidth]">Label</button>. Icon button: <button class="MuiIconButton-root" aria-label="…"><svg …/></button>. A link that looks like a button: <a href="#" class="MuiButton-root MuiButton-…">.
+- Button: <button type="button" class="MuiButton-root MuiButton-contained|MuiButton-outlined|MuiButton-text [MuiButton-colorSecondary] [MuiButton-sizeSmall|MuiButton-sizeLarge] [MuiButton-fullWidth]">Label</button>. Icon button: <button class="MuiIconButton-root" aria-label="…"><i data-icon="…"></i></button>. A link that looks like a button: <a href="#" class="MuiButton-root MuiButton-…">.
 - Text field: <div class="MuiFormControl-root MuiTextField-root [MuiFormControl-fullWidth]"><label class="MuiInputLabel-root" for="x">Email</label><div class="MuiOutlinedInput-root MuiInputBase-root"><input class="MuiOutlinedInput-input MuiInputBase-input" id="x" type="email"></div><p class="MuiFormHelperText-root">…</p></div>. Select: same with <select class="MuiNativeSelect-select MuiInputBase-input">. Multiline: <textarea class="MuiInputBase-input"> inside "MuiOutlinedInput-root MuiInputBase-root MuiInputBase-multiline".
 - Checkbox/radio/switch: <label class="MuiFormControlLabel-root"><input type="checkbox" class="MuiCheckbox-input"> Label</label> (MuiRadio-input, MuiSwitch-input).
 - Card: <div class="MuiPaper-root MuiCard-root"><div class="MuiCardHeader-root"><div class="MuiCardHeader-content"><h3 class="MuiCardHeader-title">…</h3><p class="MuiCardHeader-subheader">…</p></div></div><div class="MuiCardContent-root">…</div><div class="MuiCardActions-root">buttons</div></div>.
 - Typography: <h1 class="MuiTypography-root MuiTypography-h4">, <p class="MuiTypography-root MuiTypography-body1|body2|caption">, overline, subtitle1/2.
 - App bar: <header class="MuiPaper-root MuiAppBar-root [MuiAppBar-colorDefault]"><div class="MuiToolbar-root">…</div></header>. Layout container: <div class="MuiContainer-root MuiContainer-maxWidthLg">.
 - Toggle buttons (segmented choices): <div role="radiogroup" aria-label="…" class="MuiToggleButtonGroup-root"><label class="MuiToggleButton-root Mui-selected"><input type="radio" class="sr-only" name="x" value="4" checked> 4</label>…</div>. Never show a bare radio or checkbox next to a button-styled label.
-- Chip: <span class="MuiChip-root [MuiChip-outlined] [MuiChip-colorPrimary] [MuiChip-sizeSmall]"><span class="MuiChip-label">…</span></span>.
-- Alert: <div role="alert" class="MuiPaper-root MuiAlert-root MuiAlert-standardSuccess|Info|Warning|Error"><div class="MuiAlert-icon"><svg …/></div><div class="MuiAlert-message"><div class="MuiAlertTitle-root">…</div>…</div></div>.
+- Chip: <span class="MuiChip-root [MuiChip-outlined] [MuiChip-colorPrimary|colorSecondary|colorAccent|colorSuccess|colorWarning|colorInfo|colorError] [MuiChip-sizeSmall]"><span class="MuiChip-label">…</span></span>. colorAccent is a light tint of the brand's accent color.
+- Alert: <div role="alert" class="MuiPaper-root MuiAlert-root MuiAlert-standardSuccess|Info|Warning|Error (or MuiAlert-filledSuccess|Info|Warning|Error)"><div class="MuiAlert-icon"><i data-icon="…"></i></div><div class="MuiAlert-message"><div class="MuiAlertTitle-root">…</div>…</div></div>.
 - Tabs: <div class="MuiTabs-root"><div role="tablist" class="MuiTabs-flexContainer"><button role="tab" class="MuiTab-root Mui-selected" aria-selected="true">…</button>…</div></div>.
 - Table: <div class="MuiPaper-root MuiTableContainer-root"><table class="MuiTable-root"><thead><tr class="MuiTableRow-root"><th class="MuiTableCell-root MuiTableCell-head">…</th></tr></thead><tbody><tr class="MuiTableRow-root MuiTableRow-hover"><td class="MuiTableCell-root">…</td></tr></tbody></table></div>.
 - Also: lists (MuiList-root, MuiListItem-root, MuiListItemButton-root [Mui-selected], MuiListItemIcon-root, MuiListItemText-root with MuiListItemText-primary/secondary), <hr class="MuiDivider-root">, <div class="MuiAvatar-root">AB</div>, MuiLinearProgress-root + MuiLinearProgress-bar, MuiBadge-badge, MuiBottomNavigation-root + MuiBottomNavigationAction-root (mobile), MuiBreadcrumbs-ol, MuiLink-root, dialog (MuiDialog-paper, MuiDialogTitle-root, MuiDialogContent-root, MuiDialogActions-root) and MuiSnackbarContent-root shown statically. Surfaces: MuiPaper-root + MuiPaper-elevation1|2|4|8 or MuiPaper-outlined.
 Layout: wrap the content of EVERY top-level region (the app bar, each section or block in <main>, the footer) in <div class="MuiContainer-root MuiContainer-maxWidthLg"> (or <div data-layout="container">) so every region lines up on the same left and right edges. Put your own grids/flex rows inside it. .sr-only hides an element visually but keeps it for screen readers.
-Tokens (CSS variables): --mui-primary, --mui-primary-contrast, --mui-primary-text (primary darkened to be readable as text on white), --mui-secondary, --mui-secondary-contrast, --mui-secondary-text, --mui-text-primary, --mui-text-secondary, --mui-divider, --mui-background, --mui-error, --mui-success.`
+Tokens (CSS variables): --mui-primary, --mui-primary-contrast, --mui-primary-text (primary darkened to be readable as text on white), --mui-secondary, --mui-secondary-contrast, --mui-secondary-text, --mui-text-primary, --mui-text-secondary, --mui-divider, --mui-background, --mui-error, --mui-success, --mui-warning, --mui-info (each status color with -contrast for text on it and -text for text on white), --font-heading, --font-body.`

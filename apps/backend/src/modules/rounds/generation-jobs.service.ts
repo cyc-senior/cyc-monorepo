@@ -27,6 +27,8 @@ import { logEvent } from '../../common/logging/log-event'
 import { inProject } from '../../common/scopes'
 import { GenerationJobStatus, Prisma } from '../../generated/prisma/client'
 import { PrismaService } from '../../prisma/prisma.service'
+import { parseExtraColors } from '../design/html/ui-kits/brand'
+import { parseSteps } from '../design/scenario-steps'
 import {
   GENERATION_INPUT_FORMAT,
   GenerationInput,
@@ -196,7 +198,15 @@ export class GenerationJobsService {
           primary: intent.primaryColor,
           secondary: intent.secondaryColor,
           accent: intent.accentColor,
+          neutral: intent.neutralColor,
+          success: intent.successColor,
+          warning: intent.warningColor,
+          error: intent.errorColor,
+          info: intent.infoColor,
         },
+        extraColors: parseExtraColors(intent.extraColors),
+        fonts: { heading: intent.headingFont, body: intent.bodyFont },
+        iconSet: intent.iconSet,
         brandGuidelines: intent.brandGuidelines,
         toneOfVoice: intent.toneOfVoice,
         version: intent.version,
@@ -496,6 +506,10 @@ export class GenerationJobsService {
         description: true,
         acceptanceCriteria: true,
         problemStatement: true,
+        scenarios: {
+          select: { name: true, steps: true },
+          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+        },
       },
     })
     if (stories.length !== unique.length) {
@@ -504,7 +518,13 @@ export class GenerationJobsService {
       )
     }
 
-    return stories
+    return stories.map((story) => ({
+      ...story,
+      scenarios: (story.scenarios ?? []).map((scenario) => ({
+        name: scenario.name,
+        steps: parseSteps(scenario.steps),
+      })),
+    }))
   }
 }
 

@@ -1,6 +1,10 @@
-import { Platform, UiLibrary } from '../../generated/prisma/client'
+import { IconSet, Platform, UiLibrary } from '../../generated/prisma/client'
 import { HtmlIssue } from '../design/html/check-html'
-import { stripUiKit, uiKitReference } from '../design/html/ui-kits'
+import { ICON_CONCEPTS, ICON_SETS } from '../design/html/icons/icon-sets'
+import { unresolveIcons } from '../design/html/icons/resolve-icons'
+import { KitFonts, stripUiKit, uiKitReference } from '../design/html/ui-kits'
+import { defaultIconSet, ExtraColor } from '../design/html/ui-kits/brand'
+import { renderFeature } from './gherkin'
 import { LlmMessage } from './llm.client'
 
 /** Version tag of the snapshot below; jobs with another shape are not run. */
@@ -38,7 +42,17 @@ export interface GenerationInput {
       primary: string | null
       secondary: string | null
       accent: string | null
+      // Jobs queued before these roles existed have none of them.
+      neutral?: string | null
+      success?: string | null
+      warning?: string | null
+      error?: string | null
+      info?: string | null
     }
+    extraColors?: ExtraColor[]
+    /** Google Fonts families; empty = the design system's font. */
+    fonts?: KitFonts
+    iconSet?: IconSet
     brandGuidelines: string | null
     toneOfVoice: string | null
     version: number
@@ -51,6 +65,10 @@ export interface GenerationInput {
     description: string | null
     acceptanceCriteria: string | null
     problemStatement: string | null
+    scenarios?: Array<{
+      name: string
+      steps: Array<{ keyword: string; text: string }>
+    }>
   }>
   /** The designer's prompt: what to design now. */
   prompt: string
@@ -92,9 +110,30 @@ export function contrastMinimums(standard: string): {
     : { normal: 4.5, large: 3 }
 }
 
+function typographyRules(fonts: KitFonts): string {
+  const name = (family: string | null | undefined) =>
+    family ?? "the design system's font"
+
+  return `Typography:
+- Headings use var(--font-heading) (${name(fonts.heading)}) and all other text uses var(--font-body) (${name(fonts.body)}). Both are loaded and applied for you.
+- Never import, link or name another font. If you set font-family at all, use only these two variables.`
+}
+
+function iconRules(iconSet: IconSet): string {
+  const set = ICON_SETS[iconSet]
+
+  return `Icons (${set.label}):
+- Write every icon as an empty placeholder, <i data-icon="NAME"></i>. It is replaced with that icon's SVG, 1.25em in currentColor; size and color it through font-size and color. Never draw icons as inline SVG, emoji or icon fonts.
+- NAME is one of the set's ${set.naming}. For example: ${ICON_CONCEPTS.map((concept) => set.icons[concept]).join(', ')}.
+- Markup your script renders uses the same placeholder, with the name written literally where possible.
+- An icon-only button or link needs an aria-label on the button or link.`
+}
+
 export function systemPrompt(
   designSystem: UiLibrary,
   standard = 'WCAG 2.1 AA',
+  fonts: KitFonts = {},
+  iconSet: IconSet = defaultIconSet(designSystem),
 ): string {
   const contrast = contrastMinimums(standard)
 
@@ -112,7 +151,7 @@ Design principles:
 HTML rules (rendered in a sandboxed iframe with JavaScript enabled):
 - Complete HTML document with <!DOCTYPE html>, <html lang="...">, charset, viewport, descriptive title, ONE <style> and ONE <script> element.
 - Use native HTML, CSS, and vanilla JavaScript. No frameworks, build tools, or backend dependencies.
-- No external resources except Google Fonts. Draw icons and illustrations using inline SVG or CSS.
+- No external resources. Draw illustrations using inline SVG or CSS; icons follow the icon rules below.
 - Responsive layouts and interactions for every target platform using CSS media queries.
 - Use existing brand variables: var(--brand-primary), var(--brand-secondary), var(--brand-accent), their matching -foreground variables on colored backgrounds, and -text variables for accessible colored text. Never redefine them.
 
@@ -130,6 +169,10 @@ ${uiKitReference(designSystem)}
 - Every button, input, select, textarea, checkbox, card, badge, alert, tab, and table must use the kit markup and available variants.
 - Compose complex patterns from existing kit primitives rather than introducing competing component styles.
 - CSS is only for layout, spacing, positioning, section backgrounds, responsive behavior, and interaction transitions. Never override the kit's component styling.
+
+${typographyRules(fonts)}
+
+${iconRules(iconSet)}
 
 Accessibility (${standard}):
 - Semantic landmarks and logical heading hierarchy, with exactly one h1 per active view.
@@ -166,13 +209,43 @@ export function userPrompt(
 
     return body.length > 0 ? [`## ${title}`, ...body, ''] : []
   }
+  const color = (
+    label: string,
+    hex: string | null | undefined,
+    usage: string,
+  ) => hex && `- ${label}: ${hex}. Use for: ${usage}`
   const colors = [
-    intent.colors.primary &&
-      `- Primary: ${intent.colors.primary} (main actions, key brand areas)`,
-    intent.colors.secondary &&
-      `- Secondary: ${intent.colors.secondary} (supporting surfaces, secondary actions)`,
-    intent.colors.accent &&
-      `- Accent: ${intent.colors.accent} (highlights, badges, focus)`,
+    color(
+      'Primary',
+      intent.colors.primary,
+      'main actions, links, focus rings and selected states',
+    ),
+    color(
+      'Secondary',
+      intent.colors.secondary,
+      intent.designSystem === 'MUI'
+        ? 'secondary actions (MuiButton-colorSecondary) and supporting brand areas'
+        : 'secondary actions (data-variant="brand-secondary") and supporting brand areas',
+    ),
+    color(
+      'Accent',
+      intent.colors.accent,
+      intent.designSystem === 'MUI'
+        ? 'highlights and chips that draw attention (MuiChip-colorAccent); sparingly'
+        : 'highlights and badges that draw attention (data-variant="accent"); sparingly',
+    ),
+    color(
+      'Neutral',
+      intent.colors.neutral,
+      "text, borders and quiet surfaces; the kit's tokens are already tinted with it",
+    ),
+    color('Success', intent.colors.success, 'success messages and states'),
+    color('Warning', intent.colors.warning, 'warnings and things to check'),
+    color('Error', intent.colors.error, 'errors and destructive actions'),
+    color('Info', intent.colors.info, 'informational messages'),
+    ...(intent.extraColors ?? []).map((extra) =>
+      color(extra.name, extra.hex, extra.usage),
+    ),
   ]
 
   const lines = [
@@ -202,11 +275,13 @@ export function userPrompt(
       ),
     ),
     ...section(
-      'User stories to satisfy',
-      input.stories.map(
-        (story) =>
-          `- ${story.title}${story.description ? `: ${story.description}` : ''}${story.problemStatement ? ` | problem: ${story.problemStatement}` : ''}${story.acceptanceCriteria ? ` | acceptance: ${story.acceptanceCriteria}` : ''}`,
-      ),
+      'Feature and acceptance scenarios (Gherkin)',
+      input.stories.length > 0
+        ? [
+            'The design must let a user complete every scenario below, end to end.',
+            ...input.stories.map(renderFeature),
+          ]
+        : [],
     ),
     ...section(
       'Usability findings this iteration must address (reviewed by the designer)',
@@ -221,7 +296,7 @@ export function userPrompt(
         input.baseDesign &&
           [
             `"${input.baseDesign.name}":`,
-            stripUiKit(input.baseDesign.html),
+            unresolveIcons(stripUiKit(input.baseDesign.html)),
           ].join('\n'),
       ],
     ),
@@ -259,6 +334,8 @@ export function asConversation(
       content: systemPrompt(
         input.intent.designSystem,
         accessibilityStandard(input.intent.designStandards),
+        input.intent.fonts,
+        input.intent.iconSet,
       ),
     },
     { role: 'user', content: userPrompt(input, personas, variant) },
@@ -310,7 +387,7 @@ export function personaConversation(input: GenerationInput): LlmMessage[] {
     input.personas.length > 0 &&
       `Existing personas:\n${input.personas.map((p) => `- ${p.name}${p.age ? ` (${p.age})` : ''}: ${p.shortDescription}`).join('\n')}`,
     input.stories.length > 0 &&
-      `User stories:\n${input.stories.map((s) => `- ${s.title}`).join('\n')}`,
+      `Features:\n${input.stories.map((s) => `- ${s.title}`).join('\n')}`,
     `Design request: ${input.prompt}`,
   ]
 

@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core'
 import { lastValueFrom, of } from 'rxjs'
 
 import { AccessContext } from '../access/access.types'
+import { AUDIT_ENTITY_KEY } from './audit.decorators'
 import { AuditInterceptor } from './audit.interceptor'
 import { AuditService } from './audit.service'
 
@@ -17,7 +18,11 @@ describe('AuditInterceptor', () => {
     audit as unknown as AuditService,
   )
 
-  const access: AccessContext = { projectId: PROJECT, role: 'DESIGNER' }
+  const access: AccessContext = {
+    projectId: PROJECT,
+    workspaceId: 'workspace-1',
+    role: 'DESIGNER',
+  }
 
   /** `result` is what the handler returns; omitted means a created entity. */
   async function run(request: Record<string, unknown>, ...rest: unknown[]) {
@@ -43,7 +48,9 @@ describe('AuditInterceptor', () => {
 
   beforeEach(() => {
     jest.resetAllMocks()
-    reflector.getAllAndOverride.mockReturnValue('DesignRound')
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === AUDIT_ENTITY_KEY ? 'DesignRound' : undefined,
+    )
   })
 
   it('records who did what to which entity', async () => {

@@ -380,7 +380,7 @@ export function IntentTrace({
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="space-y-1 text-xs">
-          <p>Story: &ldquo;{job.inputSnapshot?.stories?.[0]?.title ?? "Primary user workflow"}&rdquo;</p>
+          <p>Feature: &ldquo;{job.inputSnapshot?.stories?.[0]?.title ?? "Primary user workflow"}&rdquo;</p>
           <p>UI library: {designSystem}</p>
           <p>Standard: {standard}</p>
         </TraceCollapsibleContent>

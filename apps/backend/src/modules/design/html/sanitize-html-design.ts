@@ -144,6 +144,7 @@ const SVG_ATTRIBUTES = [
   'stroke-linejoin',
   'stroke-opacity',
   'stroke-dasharray',
+  'stroke-miterlimit',
   'd',
   'cx',
   'cy',
